@@ -32,6 +32,43 @@ jobs:
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: DragonTV-0.1.0-alpha01-apks
+          name: DragonTV-0.1.0-alpha02-apks
           path: wholphin/app/build/outputs/apk/default/debug/*.apk
           if-no-files-found: error
+
+  publish-dev:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Retrieve tested APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: DragonTV-0.1.0-alpha02-apks
+          path: apks
+      - name: Publish universal APK as prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=v0.1.0-alpha02
+          mapfile -t apks < <(find apks -type f -name 'DragonTV-default-debug-0.1.0-alpha02-2.apk')
+          if [[ ${#apks[@]} -ne 1 ]]; then
+            echo "Expected exactly one universal APK" >&2
+            exit 1
+          fi
+          cp "${apks[0]}" DragonTV-DEV.apk
+          sha256sum DragonTV-DEV.apk > DragonTV-DEV.apk.sha256
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "Prerelease already exists; refusing to overwrite its files."
+            exit 0
+          fi
+          gh release create "$tag" DragonTV-DEV.apk DragonTV-DEV.apk.sha256 \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "Dragon TV 0.1.0-alpha02 (DEV)" \
+            --notes "Test Android TV / Google TV. Correctifs Bonfire 2.1.4 et nom Dragon TV. APK universel debug. Si Android refuse la mise à jour à cause de la signature, désinstaller uniquement Dragon TV DEV puis réinstaller. Non validé sur téléviseur réel."

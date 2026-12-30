@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index 8e8b259fa9d825454128dae3d811b95c43dd15e8..4712ccdbf5f24fe529702bf076495483751a483c 100644
+index 8e8b259fa9d825454128dae3d811b95c43dd15e8..89a5da1501dea00dba8d02e8ad659081b00083ca 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -72,11 +72,11 @@ configure<ApplicationExtension> {
@@ -12,8 +12,8 @@ index 8e8b259fa9d825454128dae3d811b95c43dd15e8..4712ccdbf5f24fe529702bf076495483
          targetSdk = libs.versions.targetSdk.getInt()
 -        versionCode = gitTags.trim().lines().size
 -        versionName = gitDescribe.trim().removePrefix("v").ifBlank { "0.0.0" }
-+        versionCode = 1
-+        versionName = "0.1.0-alpha01"
++        versionCode = 2
++        versionName = "0.1.0-alpha02"
          testInstrumentationRunner = "com.github.damontecres.wholphin.test.WholphinTestRunner"
  
          buildConfigField("long", "BUILD_TIME", System.currentTimeMillis().toString())
@@ -35,6 +35,16 @@ index 8e8b259fa9d825454128dae3d811b95c43dd15e8..4712ccdbf5f24fe529702bf076495483
                  output.outputFileName = outputFileName
              }
      }
+diff --git a/app/src/debug/res/values/strings.xml b/app/src/debug/res/values/strings.xml
+index 606329c91c18c9e8ac89be0f27beef6189f27184..6ada8030d2d84af014353d77668a80ae2dc76c22 100644
+--- a/app/src/debug/res/values/strings.xml
++++ b/app/src/debug/res/values/strings.xml
+@@ -1,4 +1,4 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="app_name" translatable="false">Wholphin (Debug)</string>
++    <string name="app_name" translatable="false">Dragon TV (DEV)</string>
+ </resources>
 diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
 index aad5c5b505c88f37436137f1b2ed78e61f239cc8..e65892289402ff9271ace70df1a460790b291b99 100644
 --- a/app/src/main/AndroidManifest.xml
@@ -166,17 +176,21 @@ index 2c24c8f37d8aee0010b861ca5ea6199a7e1d72b5..5c0d372e2eae901273c6c8255fb3924f
          }
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/BonfireApi.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/BonfireApi.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..05508bfd3c30acad1ef859683417e2ff3a0f5ad4
+index 0000000000000000000000000000000000000000..94f703bc4ccc7402933b8ef7f5def75eb8f68459
 --- /dev/null
 +++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/BonfireApi.kt
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,170 @@
++@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
++
 +package com.github.damontecres.wholphin.dragon
 +
 +import com.github.damontecres.wholphin.services.hilt.StandardOkHttpClient
 +import kotlinx.coroutines.Dispatchers
 +import kotlinx.coroutines.withContext
 +import kotlinx.serialization.Serializable
++import kotlinx.serialization.SerializationException
 +import kotlinx.serialization.json.Json
++import kotlinx.serialization.json.JsonNames
 +import okhttp3.HttpUrl.Companion.toHttpUrl
 +import okhttp3.MediaType.Companion.toMediaType
 +import okhttp3.OkHttpClient
@@ -192,31 +206,53 @@ index 0000000000000000000000000000000000000000..05508bfd3c30acad1ef859683417e2ff
 +
 +@Serializable
 +data class BonfireProfile(
-+    val profileUserId: String,
-+    val profileName: String,
-+    val requiresPin: Boolean,
-+    val hasPin: Boolean = false,
-+    val profileImage: String? = null,
-+    val avatarInitial: String? = null,
-+    val avatarColor: String? = null,
-+    val isMaster: Boolean = false,
-+    val lockoutMinutes: Int = 0,
++    @JsonNames("ProfileUserId") val profileUserId: String,
++    @JsonNames("ProfileName") val profileName: String,
++    @JsonNames("RequiresPin") val requiresPin: Boolean,
++    @JsonNames("HasPin") val hasPin: Boolean = false,
++    @JsonNames("ProfileImage") val profileImage: String? = null,
++    @JsonNames("AvatarInitial") val avatarInitial: String? = null,
++    @JsonNames("AvatarColor") val avatarColor: String? = null,
++    @JsonNames("IsMaster") val isMaster: Boolean = false,
++    @JsonNames("LockoutMinutes") val lockoutMinutes: Int = 0,
 +) {
-+    val id: UUID get() = UUID.fromString(profileUserId)
++    val id: UUID get() = parseBonfireId(profileUserId)
 +}
 +
 +@Serializable
-+internal data class BonfireInfo(val disabled: Boolean = false, val apiVersion: Int = 1)
++internal data class BonfireInfo(
++    @JsonNames("Disabled") val disabled: Boolean = false,
++    @JsonNames("ApiVersion") val apiVersion: Int = 1,
++)
 +
 +@Serializable
 +internal data class SwitchRequest(val profileId: String, val pin: String? = null, val endPreviousSession: Boolean = false)
 +
 +@Serializable
-+internal class SwitchResponse(val activeProfileToken: String, val jellyfinUserId: String) {
++internal class SwitchResponse(
++    @JsonNames("ActiveProfileToken") val activeProfileToken: String,
++    @JsonNames("JellyfinUserId") val jellyfinUserId: String,
++) {
 +    override fun toString() = "BonfireSwitchResponse(redacted)"
 +}
 +
 +class BonfireException(val status: Int, val code: String?) : Exception("Bonfire HTTP $status")
++
++/** Never expose the raw JSON or an access token in a parsing error. */
++class BonfireContractException : Exception("Invalid Bonfire response")
++
++/** Jellyfin can serialize GUIDs in canonical or compact form. Validate both. */
++internal fun parseBonfireId(value: String): UUID {
++    val compact = when {
++        value.matches(Regex("[0-9a-fA-F]{32}")) -> value
++        value.matches(Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")) -> value.replace("-", "")
++        else -> throw BonfireContractException()
++    }
++    return UUID.fromString(
++        listOf(compact.substring(0, 8), compact.substring(8, 12), compact.substring(12, 16),
++            compact.substring(16, 20), compact.substring(20)).joinToString("-"),
++    )
++}
 +
 +/** Native Bonfire client. No redirect may receive an Authorization header or PIN. */
 +@Singleton
@@ -234,6 +270,27 @@ index 0000000000000000000000000000000000000000..05508bfd3c30acad1ef859683417e2ff
 +    internal companion object {
 +        val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
 +        val mediaType = "application/json".toMediaType()
++
++        inline fun <reified T> decodeResponse(body: String): T =
++            try {
++                json.decodeFromString<T>(body)
++            } catch (_: SerializationException) {
++                // A server-side response can contain tokens and personal details.
++                throw BonfireContractException()
++            }
++
++        fun decodeProfiles(body: String): List<BonfireProfile> =
++            decodeResponse<List<BonfireProfile>>(body).also { profiles ->
++                if (profiles.isEmpty() || profiles.any { it.profileName.isBlank() } ||
++                    profiles.map { it.id }.distinct().size != profiles.size
++                ) throw BonfireContractException()
++            }
++
++        fun decodeSwitch(body: String, expected: UUID): SwitchResponse =
++            decodeResponse<SwitchResponse>(body).also {
++                if (it.activeProfileToken.isBlank() || parseBonfireId(it.jellyfinUserId) != expected)
++                    throw BonfireContractException()
++            }
 +    }
 +
 +    private fun request(server: String, path: String, token: String? = null): Request.Builder {
@@ -257,9 +314,9 @@ index 0000000000000000000000000000000000000000..05508bfd3c30acad1ef859683417e2ff
 +        client.newCall(request(server, "plugins/profiles/info").build()).execute().use { r ->
 +            if (r.code == 404) return@withContext false
 +            if (!r.isSuccessful) throw BonfireException(r.code, r.header("X-Bonfire-Error"))
-+            val info = json.decodeFromString<BonfireInfo>(r.body.string())
++            val info = decodeResponse<BonfireInfo>(r.body.string())
 +            if (info.disabled) return@withContext false
-+            if (info.apiVersion !in 1..2) throw IllegalStateException("Unsupported Bonfire API")
++            if (info.apiVersion !in 1..2) throw BonfireContractException()
 +            true
 +        }
 +    }
@@ -267,10 +324,7 @@ index 0000000000000000000000000000000000000000..05508bfd3c30acad1ef859683417e2ff
 +    suspend fun list(server: String, token: String): List<BonfireProfile> = withContext(Dispatchers.IO) {
 +        client.newCall(request(server, "plugins/profiles/list", token).build()).execute().use { r ->
 +            if (!r.isSuccessful) throw BonfireException(r.code, r.header("X-Bonfire-Error"))
-+            json.decodeFromString<List<BonfireProfile>>(r.body.string()).also { profiles ->
-+                require(profiles.isNotEmpty())
-+                require(profiles.map { it.id }.distinct().size == profiles.size)
-+            }
++            decodeProfiles(r.body.string())
 +        }
 +    }
 +
@@ -280,10 +334,7 @@ index 0000000000000000000000000000000000000000..05508bfd3c30acad1ef859683417e2ff
 +            client.newCall(request(server, "plugins/profiles/switch", token)
 +                .post(body.toRequestBody(mediaType)).build()).execute().use { r ->
 +                if (!r.isSuccessful) throw BonfireException(r.code, r.header("X-Bonfire-Error"))
-+                json.decodeFromString<SwitchResponse>(r.body.string()).also {
-+                    require(it.activeProfileToken.isNotBlank())
-+                    require(UUID.fromString(it.jellyfinUserId) == id)
-+                }
++                decodeSwitch(r.body.string(), id)
 +            }
 +        }
 +
@@ -469,7 +520,7 @@ index 0000000000000000000000000000000000000000..c937294afe7e6e45718c73ff22da51a7
 +    }
 +}
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserContent.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserContent.kt
-index cfe7089029ef24d46012a8d83feb21354ed189b4..66f98bc36263c9500527cc129efacb5608609c0c 100644
+index cfe7089029ef24d46012a8d83feb21354ed189b4..bdba129e9a173394459395fb136b3023b0cb9ced 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserContent.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserContent.kt
 @@ -37,6 +37,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -594,22 +645,32 @@ index cfe7089029ef24d46012a8d83feb21354ed189b4..66f98bc36263c9500527cc129efacb56
                  }
                  val resources = LocalResources.current
                  val message =
+@@ -287,7 +320,7 @@ fun SwitchUserContent(
+                         }
+                     }
+                     Text(
+-                        text = "Enter username/password to login to ${server.name ?: server.url}",
++                        text = stringResource(R.string.dragon_login_to, server.name ?: server.url),
+                         style = MaterialTheme.typography.titleMedium,
+                         color = MaterialTheme.colorScheme.onSurface,
+                         textAlign = TextAlign.Center,
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserViewModel.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserViewModel.kt
-index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..d28c92824c9ab9c8e60944ccf887a6dfec9ae1db 100644
+index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..40088ef0cd9a112a14082819a9c9cb578d65139f 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserViewModel.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserViewModel.kt
-@@ -5,6 +5,10 @@ import androidx.lifecycle.ViewModel
+@@ -5,6 +5,11 @@ import androidx.lifecycle.ViewModel
  import androidx.lifecycle.viewModelScope
  import com.github.damontecres.wholphin.R
  import com.github.damontecres.wholphin.WholphinApplication
 +import com.github.damontecres.wholphin.data.CurrentUser
 +import com.github.damontecres.wholphin.dragon.BonfireApi
++import com.github.damontecres.wholphin.dragon.BonfireContractException
 +import com.github.damontecres.wholphin.dragon.BonfireException
 +import com.github.damontecres.wholphin.dragon.BonfireProfile
  import com.github.damontecres.wholphin.data.JellyfinServerDao
  import com.github.damontecres.wholphin.data.ServerRepository
  import com.github.damontecres.wholphin.data.model.JellyfinServer
-@@ -31,6 +35,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
+@@ -31,6 +36,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
  import kotlinx.coroutines.flow.StateFlow
  import kotlinx.coroutines.flow.update
  import kotlinx.coroutines.withContext
@@ -619,7 +680,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..d28c92824c9ab9c8e60944ccf887a6df
  import org.jellyfin.sdk.Jellyfin
  import org.jellyfin.sdk.api.client.HttpClientOptions
  import org.jellyfin.sdk.api.client.exception.InvalidStatusException
-@@ -56,6 +63,7 @@ class SwitchUserViewModel
+@@ -56,6 +64,7 @@ class SwitchUserViewModel
          val navigationManager: NavigationManager,
          val setupNavigationManager: SetupNavigationManager,
          val imageUrlService: ImageUrlService,
@@ -627,7 +688,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..d28c92824c9ab9c8e60944ccf887a6df
          @Assisted val server: JellyfinServer,
      ) : ViewModel() {
          @AssistedFactory
-@@ -67,6 +75,138 @@ class SwitchUserViewModel
+@@ -67,6 +76,138 @@ class SwitchUserViewModel
          val state: StateFlow<SwitchUserState> = _state
  
          private var quickConnectJob: Job? = null
@@ -766,7 +827,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..d28c92824c9ab9c8e60944ccf887a6df
  
          fun clearSwitchUserState() {
              _state.update { it.copy(switchUserState = LoadingState.Pending) }
-@@ -77,15 +217,31 @@ class SwitchUserViewModel
+@@ -77,15 +218,31 @@ class SwitchUserViewModel
          }
  
          fun init() {
@@ -801,7 +862,18 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..d28c92824c9ab9c8e60944ccf887a6df
                      _state.update {
                          it.copy(
                              loading = LoadingState.Success,
-@@ -131,6 +287,9 @@ class SwitchUserViewModel
+@@ -98,7 +255,9 @@ class SwitchUserViewModel
+                     Timber.e(ex, "Error fetching users for server $server")
+                     _state.update {
+                         it.copy(
+-                            loading = LoadingState.Error(ex),
++                            loading = if (ex is BonfireContractException)
++                                LoadingState.Error(context.getString(R.string.dragon_bonfire_response_error))
++                            else LoadingState.Error(ex),
+                         )
+                     }
+                 }
+@@ -131,6 +290,9 @@ class SwitchUserViewModel
          fun trySwitchUser(user: JellyfinUser): Deferred<SwitchUserResult> =
              viewModelScope.async(WholphinDispatchers.IO) {
                  try {
@@ -811,7 +883,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..d28c92824c9ab9c8e60944ccf887a6df
                      val current = serverRepository.changeUser(server, user)
                      navigationManager.reloadHome()
                      setupNavigationManager.navigateTo(SetupDestination.AppContent(current))
-@@ -180,7 +339,7 @@ class SwitchUserViewModel
+@@ -180,13 +342,15 @@ class SwitchUserViewModel
                      )
                      val current =
                          serverRepository.changeUser(server.url, authenticationResult, existingUser)
@@ -820,7 +892,16 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..d28c92824c9ab9c8e60944ccf887a6df
                  } catch (ex: Exception) {
                      Timber.e(ex, "Error logging in user")
                      if (ex is InvalidStatusException && ex.status == 401) {
-@@ -226,7 +385,7 @@ class SwitchUserViewModel
+                         _state.update { it.copy(switchUserState = LoadingState.Error("Invalid username or password")) }
++                    } else if (ex is BonfireContractException) {
++                        setError(context.getString(R.string.dragon_bonfire_response_error))
+                     } else {
+-                        setError("Error during login", ex)
++                        setError(context.getString(R.string.dragon_login_error), ex)
+                     }
+                 }
+             }
+@@ -226,7 +390,7 @@ class SwitchUserViewModel
                                  authenticationResult,
                                  existingUser,
                              )
@@ -829,7 +910,20 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..d28c92824c9ab9c8e60944ccf887a6df
                      } catch (_: CancellationException) {
                          // no-op, user may have canceled
                      } catch (ex: Exception) {
-@@ -271,7 +430,7 @@ class SwitchUserViewModel
+@@ -239,7 +403,11 @@ class SwitchUserViewModel
+                                 )
+                             }
+                         }
+-                        setError("Error with Quick Connect", ex)
++                        if (ex is BonfireContractException) {
++                            setError(context.getString(R.string.dragon_bonfire_response_error))
++                        } else {
++                            setError("Error with Quick Connect", ex)
++                        }
+                     }
+                 }
+         }
+@@ -271,7 +439,7 @@ class SwitchUserViewModel
                          .orEmpty()
                          .map {
                              JellyfinUserAndImage(
@@ -838,7 +932,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..d28c92824c9ab9c8e60944ccf887a6df
                                  imageUrl = api.imageApi.getUserImageUrl(it.id),
                                  known = true,
                              )
-@@ -340,6 +499,10 @@ data class SwitchUserState(
+@@ -340,6 +508,10 @@ data class SwitchUserState(
      val quickConnectEnabled: Boolean = false,
      val quickConnectStatus: QuickConnectResult? = null,
      val users: List<JellyfinUserAndImage> = emptyList(),
@@ -873,10 +967,10 @@ index 0000000000000000000000000000000000000000..1d6646391fae78898ba83a19ea7c56e8
 +</vector>
 diff --git a/app/src/main/res/values-fr/dragon_strings.xml b/app/src/main/res/values-fr/dragon_strings.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..96b67d37213af8c91e6809da4f20a847690f8301
+index 0000000000000000000000000000000000000000..983dcf2eaeb76f736cb1b64aa75c79d0870174f3
 --- /dev/null
 +++ b/app/src/main/res/values-fr/dragon_strings.xml
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,16 @@
 +<resources>
 +    <string name="dragon_who_watches">Qui regarde ?</string>
 +    <string name="dragon_other_account">Changer de compte</string>
@@ -889,13 +983,40 @@ index 0000000000000000000000000000000000000000..96b67d37213af8c91e6809da4f20a847
 +    <string name="dragon_switch_failed">Impossible d\'ouvrir ce profil. Vérifiez le serveur et les autorisations.</string>
 +    <string name="dragon_sign_in_required">Connectez-vous à votre compte Jellyfin pour choisir un profil Bonfire.</string>
 +    <string name="dragon_retry">Réessayer</string>
++    <string name="dragon_login_to">Connectez-vous à %1$s</string>
++    <string name="dragon_login_error">Échec de la connexion</string>
++    <string name="dragon_bonfire_response_error">Bonfire a renvoyé une réponse inattendue. Vérifiez la version du plugin.</string>
 +</resources>
+diff --git a/app/src/main/res/values-fr/strings.xml b/app/src/main/res/values-fr/strings.xml
+index d3e770842454614abf98253d717cd0a0ac94f10d..78b6950dbba934f3b535d1a8811e0b5604cc82f2 100644
+--- a/app/src/main/res/values-fr/strings.xml
++++ b/app/src/main/res/values-fr/strings.xml
+@@ -507,8 +507,8 @@
+     <string name="content_scale_fill">Remplir</string>
+     <string name="content_scale_fill_width">Largeur de remplissage</string>
+     <string name="content_scale_fill_height">Hauteur de remplissage</string>
+-    <string name="display_preset_default">Wholphin Par défaut</string>
+-    <string name="display_preset_compact">Wholphin Compact</string>
++    <string name="display_preset_default">Dragon TV Par défaut</string>
++    <string name="display_preset_compact">Dragon TV Compact</string>
+     <string name="display_preset_series_thumb">Images miniatures de la série</string>
+     <string name="display_preset_episode_thumbnails">Images miniatures de l\'épisode</string>
+     <string name="volume_lowest">Le plus bas</string>
+@@ -599,7 +599,7 @@
+     <string name="continue_string">Suivant</string>
+     <string name="separate_types">Séparer par types</string>
+     <string name="prefer_logos">Préférer les logos pour les titres</string>
+-    <string name="updated_toast">Wholphin a été mis à jour vers la version %s</string>
++    <string name="updated_toast">Dragon TV a été mis à jour vers la version %s</string>
+     <string name="view_more">Voir plus</string>
+     <string name="discover_tv">Parcourir les séries</string>
+     <string name="discover_movies">Parcourir les films</string>
 diff --git a/app/src/main/res/values/dragon_strings.xml b/app/src/main/res/values/dragon_strings.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..f30660d2777f64632cd7add8dd482f99e6833d8c
+index 0000000000000000000000000000000000000000..0618446215cce486159327bad9c41d3bfabc3297
 --- /dev/null
 +++ b/app/src/main/res/values/dragon_strings.xml
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,16 @@
 +<resources>
 +    <string name="dragon_who_watches">Who is watching?</string>
 +    <string name="dragon_other_account">Use another account</string>
@@ -908,9 +1029,12 @@ index 0000000000000000000000000000000000000000..f30660d2777f64632cd7add8dd482f99
 +    <string name="dragon_switch_failed">Unable to open this profile. Check the server and profile permissions.</string>
 +    <string name="dragon_sign_in_required">Sign in to your Jellyfin account to select a Bonfire profile.</string>
 +    <string name="dragon_retry">Retry</string>
++    <string name="dragon_login_to">Sign in to %1$s</string>
++    <string name="dragon_login_error">Sign-in failed</string>
++    <string name="dragon_bonfire_response_error">Bonfire returned an unexpected response. Check your plugin version.</string>
 +</resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index cf49b425259b76cb9ab260c2bcf2f780ca006d4f..6477850ff6b61fb158d4d11e4eef887b9d3f3845 100644
+index cf49b425259b76cb9ab260c2bcf2f780ca006d4f..b23ecafc84948036cec02ce96ce6156da3cfb921 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
 @@ -1,6 +1,6 @@
@@ -922,12 +1046,32 @@ index cf49b425259b76cb9ab260c2bcf2f780ca006d4f..6477850ff6b61fb158d4d11e4eef887b
  
      <string name="about">About</string>
      <string name="active_recordings">Active Recordings</string>
+@@ -603,8 +603,8 @@
+     <string name="content_scale_fill">Fill</string>
+     <string name="content_scale_fill_width">Fill width</string>
+     <string name="content_scale_fill_height">Fill height</string>
+-    <string name="display_preset_default">Wholphin Default</string>
+-    <string name="display_preset_compact">Wholphin Compact</string>
++    <string name="display_preset_default">Dragon TV Default</string>
++    <string name="display_preset_compact">Dragon TV Compact</string>
+     <string name="display_preset_series_thumb">Series Thumb images</string>
+     <string name="display_preset_episode_thumbnails">Episode Thumbnail images</string>
+ 
+@@ -829,7 +829,7 @@
+     <string name="select_all">Select all</string>
+     <string name="separate_types">Separate types</string>
+     <string name="prefer_logos">Prefer showing logos for titles</string>
+-    <string name="updated_toast">Wholphin updated to %s</string>
++    <string name="updated_toast">Dragon TV updated to %s</string>
+     <string name="remove_continue_watching">Remove from continue watching</string>
+     <string name="remove_next_up">Remove series from next up</string>
+     <string name="view_removed_next_up">View series removed from next up</string>
 diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/BonfireContractTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/BonfireContractTest.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..f94deaaede3a51877610865d3168d2c4ce2f74c1
+index 0000000000000000000000000000000000000000..8c6dc5130b2662c59e00ef8a6c52ac6c5473e613
 --- /dev/null
 +++ b/app/src/test/java/com/github/damontecres/wholphin/dragon/BonfireContractTest.kt
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,112 @@
 +package com.github.damontecres.wholphin.dragon
 +
 +import org.junit.Assert.*
@@ -979,5 +1123,64 @@ index 0000000000000000000000000000000000000000..f94deaaede3a51877610865d3168d2c4
 +        val info = BonfireApi.json.decodeFromString<BonfireInfo>("""{"apiVersion":2,"disabled":true}""")
 +        assertEquals(2, info.apiVersion)
 +        assertTrue(info.disabled)
++    }
++
++    @Test
++    fun bonfire214PascalCaseProfile() {
++        val compactId = id.replace("-", "")
++        val profile = BonfireApi.decodeProfiles(
++            """[{"ProfileUserId":"$compactId","ProfileName":"Test","RequiresPin":true,"HasPin":true,"ProfileImage":"/image","AvatarInitial":"T","AvatarColor":"#805487","IsMaster":false,"LockoutMinutes":15}]"""
++        ).single()
++        assertEquals(UUID.fromString(id), profile.id)
++        assertEquals("Test", profile.profileName)
++        assertTrue(profile.requiresPin)
++        assertTrue(profile.hasPin)
++        assertEquals("/image", profile.profileImage)
++        assertEquals("T", profile.avatarInitial)
++        assertEquals("#805487", profile.avatarColor)
++        assertEquals(15, profile.lockoutMinutes)
++    }
++
++    @Test
++    fun pascalCaseInfoAndSwitch() {
++        val info = BonfireApi.decodeResponse<BonfireInfo>("""{"ApiVersion":2,"Disabled":true}""")
++        assertEquals(2, info.apiVersion)
++        assertTrue(info.disabled)
++        val compactId = id.replace("-", "")
++        val response = BonfireApi.decodeSwitch(
++            """{"ActiveProfileToken":"secret","JellyfinUserId":"$compactId","LibraryArtwork":[]}""",
++            UUID.fromString(id),
++        )
++        assertEquals("secret", response.activeProfileToken)
++        assertFalse(response.toString().contains("secret"))
++    }
++
++    @Test
++    fun missingPinRequirementIsNotTreatedAsUnprotected() {
++        assertThrows(BonfireContractException::class.java) {
++            BonfireApi.decodeProfiles("""[{"ProfileUserId":"$id","ProfileName":"Test"}]""")
++        }
++    }
++
++    @Test
++    fun invalidDuplicateOrBlankProfilesAreRejected() {
++        val item = """{"ProfileUserId":"$id","ProfileName":"Test","RequiresPin":false}"""
++        listOf("[]", "[$item,$item]", "[${item.replace(id, "1234")} ]", "[${item.replace("Test", " ")}]" ).forEach { body ->
++            assertThrows(BonfireContractException::class.java) { BonfireApi.decodeProfiles(body) }
++        }
++    }
++
++    @Test
++    fun invalidSwitchDoesNotLeakToken() {
++        val expected = UUID.fromString(id)
++        for (body in listOf(
++            """{"ActiveProfileToken":"secret"}""",
++            """{"ActiveProfileToken":"secret","JellyfinUserId":"00000000-0000-0000-0000-000000000001"}""",
++            """{"ActiveProfileToken":"","JellyfinUserId":"$id"}""",
++        )) {
++            val error = assertThrows(BonfireContractException::class.java) { BonfireApi.decodeSwitch(body, expected) }
++            assertFalse(error.toString().contains("secret"))
++            assertNull(error.cause)
++        }
 +    }
 +}
