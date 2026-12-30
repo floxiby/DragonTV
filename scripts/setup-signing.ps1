@@ -14,6 +14,21 @@ if (-not $Gh -or -not $Keytool) {
 function Assert-Exit([string]$Operation) {
     if ($LASTEXITCODE -ne 0) { throw "$Operation a echoue (code $LASTEXITCODE)." }
 }
+# Windows PowerShell 5.1 can emit an array (including an empty array) as a single
+# pipeline object. Enumerate JSON arrays explicitly instead of piping to ForEach-Object.
+function Read-RepoList([string]$Json) {
+    $Json = $Json.Trim()
+    if (-not ($Json.StartsWith('[') -and $Json.EndsWith(']'))) {
+        throw 'Reponse GitHub inattendue. Arret pour proteger la cle existante.'
+    }
+    $rows = ConvertFrom-Json -InputObject $Json
+    foreach ($row in $rows) {
+        if ($null -eq $row -or $null -eq $row.PSObject.Properties['name']) {
+            throw 'Reponse GitHub invalide. Arret pour proteger la cle existante.'
+        }
+        $row
+    }
+}
 function Set-RepoSecret([string]$Name, [string]$Value) {
     # Write directly to stdin without adding a newline or exposing the value in command arguments.
     $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -41,10 +56,12 @@ if (($permissionText | ConvertFrom-Json).viewerPermission -ne 'ADMIN') {
 }
 $secretText = & $Gh.Source secret list --repo $Repo --json name
 Assert-Exit 'Verification des secrets'
-$secretNames = @($secretText | ConvertFrom-Json | ForEach-Object { $_.name })
+$secretNames = @(foreach ($secret in (Read-RepoList ($secretText -join "`n"))) { $secret.name })
 $variableText = & $Gh.Source variable list --repo $Repo --json name,value
 Assert-Exit 'Verification de la signature enregistree'
-$existing = @($variableText | ConvertFrom-Json | Where-Object { $_.name -eq 'DRAGON_SIGNING_CERT_SHA256' })
+$existing = @(foreach ($variable in (Read-RepoList ($variableText -join "`n"))) {
+    if ($variable.name -eq 'DRAGON_SIGNING_CERT_SHA256') { $variable }
+})
 $hasAnySecret = ($secretNames -contains 'DRAGON_SIGNING_KEY') -or ($secretNames -contains 'DRAGON_SIGNING_PASSWORD')
 if ($hasAnySecret -and $existing.Count -eq 0) {
     throw 'Des secrets de signature existent deja sans empreinte. Arret pour ne pas remplacer une cle existante.'
