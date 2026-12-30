@@ -1,0 +1,37 @@
+name: Build Dragon TV alpha
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Dragon TV patch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Checkout pinned Wholphin
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: damontecres/Wholphin
+          ref: c530f5c5f6092880fb21ab29b4f300a74aa66b3b
+          fetch-depth: 0
+          path: wholphin
+          persist-credentials: false
+      - name: Apply Dragon TV changes
+        run: bash scripts/apply.sh wholphin
+      - name: Install Android toolchain
+        uses: ./wholphin/.github/actions/setup
+      - name: Test Bonfire contract
+        working-directory: wholphin
+        run: ./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --no-daemon
+      - name: Build debug APK
+        working-directory: wholphin
+        run: ./gradlew :app:assembleDefaultDebug --no-daemon
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: DragonTV-0.1.0-alpha01-apks
+          path: wholphin/app/build/outputs/apk/default/debug/*.apk
+          if-no-files-found: error

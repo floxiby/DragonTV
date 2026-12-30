@@ -1,0 +1,983 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 8e8b259fa9d825454128dae3d811b95c43dd15e8..4712ccdbf5f24fe529702bf076495483751a483c 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -72,11 +72,11 @@ configure<ApplicationExtension> {
+     compileSdk = libs.versions.compileSdk.getInt()
+ 
+     defaultConfig {
+-        applicationId = "com.github.damontecres.wholphin"
++        applicationId = "fr.dragon.tv"
+         minSdk = libs.versions.minSdk.getInt()
+         targetSdk = libs.versions.targetSdk.getInt()
+-        versionCode = gitTags.trim().lines().size
+-        versionName = gitDescribe.trim().removePrefix("v").ifBlank { "0.0.0" }
++        versionCode = 1
++        versionName = "0.1.0-alpha01"
+         testInstrumentationRunner = "com.github.damontecres.wholphin.test.WholphinTestRunner"
+ 
+         buildConfigField("long", "BUILD_TIME", System.currentTimeMillis().toString())
+@@ -147,7 +147,7 @@ configure<ApplicationExtension> {
+             dimension = "version"
+             isDefault = true
+             manifestPlaceholders += mapOf(featureLeanback to false)
+-            setFeatureFlag(featureUpdate, true)
++            setFeatureFlag(featureUpdate, false)
+             setFeatureFlag(featureDiscover, true)
+         }
+         create("appstore") {
+@@ -221,7 +221,7 @@ androidComponents {
+                         .getFilter(FilterConfiguration.FilterType.ABI)
+                         .let { if (it != null) "-${it.identifier}" else "" }
+                 val outputFileName =
+-                    "Wholphin-${variant.flavorName}-${variant.buildType}-${output.versionName.get()}-${output.versionCode.get()}$abi.apk"
++                    "DragonTV-${variant.flavorName}-${variant.buildType}-${output.versionName.get()}-${output.versionCode.get()}$abi.apk"
+                 output.outputFileName = outputFileName
+             }
+     }
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index aad5c5b505c88f37436137f1b2ed78e61f239cc8..e65892289402ff9271ace70df1a460790b291b99 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -39,9 +39,9 @@
+     </queries>
+ 
+     <application
+-        android:allowBackup="true"
+-        android:banner="@mipmap/ic_banner"
+-        android:icon="@mipmap/ic_launcher"
++        android:allowBackup="false"
++        android:banner="@drawable/dragon_tv_banner"
++        android:icon="@drawable/dragon_tv_launcher"
+         android:label="@string/app_name"
+         android:supportsRtl="true"
+         android:theme="@style/Theme.Wholphin"
+@@ -60,14 +60,7 @@
+                 <category android:name="android.intent.category.LAUNCHER" />
+                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+             </intent-filter>
+-            <intent-filter>
+-                <action android:name="android.intent.action.VIEW" />
+-                <action android:name="android.intent.action.SEARCH" />
+-                <action android:name="com.github.damontecres.wholphin.PLAYBACK" />
+ 
+-                <category android:name="android.intent.category.DEFAULT" />
+-                <data android:scheme="wholphin" />
+-            </intent-filter>
+         </activity>
+ 
+         <provider
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/MainActivity.kt b/app/src/main/java/com/github/damontecres/wholphin/MainActivity.kt
+index c9eb61ebacb9953f5aee7aa37c4edf5373db01f0..49712cbdbc3057df0af5979a00d60049bee8233e 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/MainActivity.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/MainActivity.kt
+@@ -444,16 +444,7 @@ class MainActivityViewModel
+                         )
+                     }
+ 
+-                    try {
+-                        val result = handleIntent(intent)
+-                        if (result) {
+-                            Timber.i("appStart was handled by intent")
+-                            return@withLock
+-                        }
+-                    } catch (ex: Exception) {
+-                        Timber.e(ex, "Error parsing intent")
+-                    }
+-
++                    // Dragon TV: never restore media via a launcher/deep-link intent before profile selection.
+                     try {
+                         handleAppStart()
+                     } catch (ex: Exception) {
+@@ -557,25 +548,14 @@ class MainActivityViewModel
+          */
+         @VisibleForTesting
+         internal suspend fun handleAppStart() {
+-            val signInAutomatically = preferences.data.first().signInAutomatically
+-            val currentUser = serverRepository.current.value
+-            if (signInAutomatically && currentUser != null && !currentUser.user.isProtected) {
+-                // Hot reload
+-                Timber.v("Hot reload restoring state")
+-                setupNavigationManager.navigateTo(
+-                    SetupDestination.AppContent(currentUser),
+-                )
++            val current = serverRepository.current.value
++            val destination = if (current != null) {
++                SetupDestination.UserList(current.server)
+             } else {
+-                val restoredSession =
+-                    if (signInAutomatically) {
+-                        Timber.v("Sign in automatically")
+-                        serverRepository.restoreLastSession()
+-                    } else {
+-                        serverRepository.getMostRecentServer()
+-                    }
+-                Timber.d("Restore last session result=%s", restoredSession)
+-                setupNavigationManager.navigateTo(restoredSession.destination)
++                serverRepository.getMostRecentServer().destination
+             }
++            navigationManager.reloadHome()
++            setupNavigationManager.navigateTo(destination)
+         }
+     }
+ 
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/data/ServerRepository.kt b/app/src/main/java/com/github/damontecres/wholphin/data/ServerRepository.kt
+index 2c24c8f37d8aee0010b861ca5ea6199a7e1d72b5..5c0d372e2eae901273c6c8255fb3924fcc071a11 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/data/ServerRepository.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/data/ServerRepository.kt
+@@ -94,14 +94,23 @@ class ServerRepository
+         suspend fun changeUser(
+             server: JellyfinServer,
+             user: JellyfinUser,
++            expectedUserId: UUID? = null,
+         ): CurrentUser =
+             withContext(ioDispatcher) {
+                 if (server.id != user.serverId) {
+                     throw IllegalStateException("User is not part of the server")
+                 }
+                 Timber.v("Changing user to ${user.name} on ${server.url}")
++                val previous = _current.value
+                 apiClient.update(baseUrl = server.url, accessToken = user.accessToken)
+-                val userDto by apiClient.userApi.getCurrentUser()
++                val userDto = try {
++                    val response by apiClient.userApi.getCurrentUser()
++                    check(expectedUserId == null || response.id == expectedUserId)
++                    response
++                } catch (ex: Exception) {
++                    apiClient.update(baseUrl = previous?.server?.url ?: server.url, accessToken = previous?.user?.accessToken)
++                    throw ex
++                }
+                 val updatedServer =
+                     try {
+                         val sysInfo by apiClient.systemApi.getPublicSystemInfo()
+@@ -294,6 +303,13 @@ class ServerRepository
+             }
+         }
+ 
++        /** The profile picker retains only persisted credentials; clear the shared browsing session. */
++        fun lockForProfilePicker() {
++            apiClient.update(accessToken = null)
++            _current.value = null
++            _currentUserDto.value = null
++        }
++
+         suspend fun switchServerOrUser() {
+             mostRecentServerProvider.clear()
+         }
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/BonfireApi.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/BonfireApi.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..05508bfd3c30acad1ef859683417e2ff3a0f5ad4
+--- /dev/null
++++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/BonfireApi.kt
+@@ -0,0 +1,129 @@
++package com.github.damontecres.wholphin.dragon
++
++import com.github.damontecres.wholphin.services.hilt.StandardOkHttpClient
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++import kotlinx.serialization.Serializable
++import kotlinx.serialization.json.Json
++import okhttp3.HttpUrl.Companion.toHttpUrl
++import okhttp3.MediaType.Companion.toMediaType
++import okhttp3.OkHttpClient
++import okhttp3.Request
++import okhttp3.RequestBody.Companion.toRequestBody
++import org.jellyfin.sdk.api.client.util.AuthorizationHeaderBuilder
++import org.jellyfin.sdk.model.ClientInfo
++import org.jellyfin.sdk.model.DeviceInfo
++import java.util.UUID
++import java.util.concurrent.TimeUnit
++import javax.inject.Inject
++import javax.inject.Singleton
++
++@Serializable
++data class BonfireProfile(
++    val profileUserId: String,
++    val profileName: String,
++    val requiresPin: Boolean,
++    val hasPin: Boolean = false,
++    val profileImage: String? = null,
++    val avatarInitial: String? = null,
++    val avatarColor: String? = null,
++    val isMaster: Boolean = false,
++    val lockoutMinutes: Int = 0,
++) {
++    val id: UUID get() = UUID.fromString(profileUserId)
++}
++
++@Serializable
++internal data class BonfireInfo(val disabled: Boolean = false, val apiVersion: Int = 1)
++
++@Serializable
++internal data class SwitchRequest(val profileId: String, val pin: String? = null, val endPreviousSession: Boolean = false)
++
++@Serializable
++internal class SwitchResponse(val activeProfileToken: String, val jellyfinUserId: String) {
++    override fun toString() = "BonfireSwitchResponse(redacted)"
++}
++
++class BonfireException(val status: Int, val code: String?) : Exception("Bonfire HTTP $status")
++
++/** Native Bonfire client. No redirect may receive an Authorization header or PIN. */
++@Singleton
++class BonfireApi @Inject constructor(
++    @StandardOkHttpClient http: OkHttpClient,
++    private val clientInfo: ClientInfo,
++    private val deviceInfo: DeviceInfo,
++) {
++    private val client = http.newBuilder()
++        .followRedirects(false)
++        .followSslRedirects(false)
++        .callTimeout(12, TimeUnit.SECONDS)
++        .build()
++
++    internal companion object {
++        val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
++        val mediaType = "application/json".toMediaType()
++    }
++
++    private fun request(server: String, path: String, token: String? = null): Request.Builder {
++        val url = server.trimEnd('/').toHttpUrl().newBuilder()
++            .addPathSegments(path).build()
++        return Request.Builder().url(url).apply {
++            if (token != null) header(
++                "Authorization",
++                AuthorizationHeaderBuilder.buildHeader(
++                    clientName = clientInfo.name,
++                    clientVersion = clientInfo.version,
++                    deviceId = deviceInfo.id,
++                    deviceName = deviceInfo.name,
++                    accessToken = token,
++                ),
++            )
++        }
++    }
++
++    suspend fun enabled(server: String): Boolean = withContext(Dispatchers.IO) {
++        client.newCall(request(server, "plugins/profiles/info").build()).execute().use { r ->
++            if (r.code == 404) return@withContext false
++            if (!r.isSuccessful) throw BonfireException(r.code, r.header("X-Bonfire-Error"))
++            val info = json.decodeFromString<BonfireInfo>(r.body.string())
++            if (info.disabled) return@withContext false
++            if (info.apiVersion !in 1..2) throw IllegalStateException("Unsupported Bonfire API")
++            true
++        }
++    }
++
++    suspend fun list(server: String, token: String): List<BonfireProfile> = withContext(Dispatchers.IO) {
++        client.newCall(request(server, "plugins/profiles/list", token).build()).execute().use { r ->
++            if (!r.isSuccessful) throw BonfireException(r.code, r.header("X-Bonfire-Error"))
++            json.decodeFromString<List<BonfireProfile>>(r.body.string()).also { profiles ->
++                require(profiles.isNotEmpty())
++                require(profiles.map { it.id }.distinct().size == profiles.size)
++            }
++        }
++    }
++
++    internal suspend fun switch(server: String, token: String, id: UUID, pin: String?): SwitchResponse =
++        withContext(Dispatchers.IO) {
++            val body = json.encodeToString(SwitchRequest.serializer(), SwitchRequest(id.toString(), pin))
++            client.newCall(request(server, "plugins/profiles/switch", token)
++                .post(body.toRequestBody(mediaType)).build()).execute().use { r ->
++                if (!r.isSuccessful) throw BonfireException(r.code, r.header("X-Bonfire-Error"))
++                json.decodeFromString<SwitchResponse>(r.body.string()).also {
++                    require(it.activeProfileToken.isNotBlank())
++                    require(UUID.fromString(it.jellyfinUserId) == id)
++                }
++            }
++        }
++
++    suspend fun logout(server: String, token: String) = withContext(Dispatchers.IO) {
++        client.newCall(request(server, "Sessions/Logout", token)
++            .post("".toRequestBody(null)).build()).execute().use { r ->
++            if (!r.isSuccessful && r.code != 401) throw BonfireException(r.code, null)
++        }
++    }
++
++    /** The anonymous image route is used only on the configured server. */
++    fun avatar(server: String, profile: BonfireProfile): String? =
++        if (profile.profileImage == null) null else server.trimEnd('/') +
++            "/plugins/profiles/image/" + profile.id
++}
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/BonfireProfilePicker.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/BonfireProfilePicker.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..c937294afe7e6e45718c73ff22da51a7b46a53c8
+--- /dev/null
++++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/BonfireProfilePicker.kt
+@@ -0,0 +1,163 @@
++package com.github.damontecres.wholphin.dragon
++
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.PaddingValues
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.lazy.LazyRow
++import androidx.compose.foundation.lazy.itemsIndexed
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.focus.FocusRequester
++import androidx.compose.ui.focus.focusRequester
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.layout.ContentScale
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
++import androidx.tv.material3.Button
++import androidx.tv.material3.MaterialTheme
++import androidx.tv.material3.Text
++import coil3.compose.AsyncImage
++import com.github.damontecres.wholphin.R
++import com.github.damontecres.wholphin.ui.components.BasicDialog
++import com.github.damontecres.wholphin.ui.tryRequestFocus
++
++@Composable
++fun BonfireProfilePicker(
++    profiles: List<BonfireProfile>,
++    avatarUrl: (BonfireProfile) -> String?,
++    busy: Boolean,
++    error: Int?,
++    onSelect: (BonfireProfile, String?) -> Unit,
++    onOtherAccount: () -> Unit,
++    onSwitchServer: () -> Unit,
++    modifier: Modifier = Modifier,
++) {
++    var selected by remember { mutableStateOf<BonfireProfile?>(null) }
++    val first = remember { FocusRequester() }
++    Column(
++        modifier = modifier,
++        horizontalAlignment = Alignment.CenterHorizontally,
++        verticalArrangement = Arrangement.spacedBy(14.dp),
++    ) {
++        LazyRow(
++            horizontalArrangement = Arrangement.spacedBy(16.dp),
++            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
++        ) {
++            itemsIndexed(profiles, key = { _, profile -> profile.profileUserId }) { index, profile ->
++                Button(
++                    onClick = {
++                        if (profile.requiresPin) selected = profile else onSelect(profile, null)
++                    },
++                    enabled = !busy,
++                    modifier = if (index == 0) Modifier.focusRequester(first) else Modifier,
++                ) {
++                    Column(
++                        horizontalAlignment = Alignment.CenterHorizontally,
++                        verticalArrangement = Arrangement.spacedBy(6.dp),
++                        modifier = Modifier.width(104.dp).padding(vertical = 8.dp),
++                    ) {
++                        Box(
++                            modifier = Modifier.size(82.dp).clip(CircleShape).background(Color(0xFF805487)),
++                            contentAlignment = Alignment.Center,
++                        ) {
++                            Text(
++                                text = profile.avatarInitial ?: profile.profileName.take(1),
++                                style = MaterialTheme.typography.displaySmall,
++                                color = Color.White,
++                            )
++                            avatarUrl(profile)?.let {
++                                AsyncImage(
++                                    model = it,
++                                    contentDescription = profile.profileName,
++                                    modifier = Modifier.matchParentSize(),
++                                    contentScale = ContentScale.Crop,
++                                )
++                            }
++                        }
++                        Text(profile.profileName, maxLines = 1, overflow = TextOverflow.Ellipsis)
++                        if (profile.requiresPin) Text(stringResource(R.string.dragon_pin_required), style = MaterialTheme.typography.labelSmall)
++                    }
++                }
++            }
++        }
++        LaunchedEffect(profiles) { if (profiles.isNotEmpty()) first.tryRequestFocus() }
++        if (busy) Text(stringResource(R.string.dragon_switching))
++        if (error != null) Text(stringResource(error), color = MaterialTheme.colorScheme.error)
++        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
++            Button(onClick = onOtherAccount, enabled = !busy) { Text(stringResource(R.string.dragon_other_account)) }
++            Button(onClick = onSwitchServer, enabled = !busy) { Text(stringResource(R.string.switch_servers)) }
++        }
++    }
++
++    val profile = selected
++    if (profile != null) {
++        BonfirePinDialog(
++            profile = profile,
++            onDismiss = { if (!busy) selected = null },
++            onSubmit = { pin ->
++                selected = null
++                onSelect(profile, pin)
++            },
++        )
++    }
++}
++
++@Composable
++private fun BonfirePinDialog(
++    profile: BonfireProfile,
++    onDismiss: () -> Unit,
++    onSubmit: (String) -> Unit,
++) {
++    // Never use rememberSaveable for secrets; only submit explicitly with OK.
++    var pin by remember { mutableStateOf("") }
++    val first = remember { FocusRequester() }
++    BasicDialog(onDismissRequest = onDismiss) {
++        Column(
++            modifier = Modifier.padding(24.dp).width(300.dp),
++            verticalArrangement = Arrangement.spacedBy(10.dp),
++            horizontalAlignment = Alignment.CenterHorizontally,
++        ) {
++            Text(profile.profileName, style = MaterialTheme.typography.titleLarge)
++            Text(stringResource(R.string.dragon_pin_prompt))
++            Text("•".repeat(pin.length).ifEmpty { "· · · ·" }, style = MaterialTheme.typography.headlineSmall)
++            for (row in 0..2) {
++                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                    for (col in 1..3) {
++                        val digit = row * 3 + col
++                        Button(
++                            onClick = { if (pin.length < 8) pin += digit.toString() },
++                            modifier = Modifier.width(80.dp).then(if (digit == 1) Modifier.focusRequester(first) else Modifier),
++                        ) { Text(digit.toString()) }
++                    }
++                }
++            }
++            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                Button(onClick = { pin = pin.dropLast(1) }, modifier = Modifier.width(80.dp)) { Text("⌫") }
++                Button(onClick = { if (pin.length < 8) pin += "0" }, modifier = Modifier.width(80.dp)) { Text("0") }
++                Button(
++                    onClick = { val submitted = pin; pin = ""; onSubmit(submitted) },
++                    enabled = pin.length in 4..8,
++                    modifier = Modifier.width(80.dp),
++                ) { Text("OK") }
++            }
++            Button(onClick = { pin = ""; onDismiss() }) { Text(stringResource(R.string.cancel)) }
++            LaunchedEffect(Unit) { first.tryRequestFocus() }
++        }
++    }
++}
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserContent.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserContent.kt
+index cfe7089029ef24d46012a8d83feb21354ed189b4..66f98bc36263c9500527cc129efacb5608609c0c 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserContent.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserContent.kt
+@@ -37,6 +37,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+ import androidx.tv.material3.MaterialTheme
+ import androidx.tv.material3.Text
+ import com.github.damontecres.wholphin.R
++import com.github.damontecres.wholphin.dragon.BonfireProfilePicker
+ import com.github.damontecres.wholphin.data.model.JellyfinServer
+ import com.github.damontecres.wholphin.data.model.JellyfinUser
+ import com.github.damontecres.wholphin.services.SetupDestination
+@@ -86,6 +87,12 @@ fun SwitchUserContent(
+         showAddUser = false
+     }
+ 
++    LaunchedEffect(state.bonfireProfiles) {
++        if (state.bonfireProfiles != null) {
++            hideAddUserDialog()
++        }
++    }
++
+     fun trySwitchUser(user: JellyfinUser) {
+         val result = viewModel.trySwitchUser(user)
+         scope.launch {
+@@ -120,7 +127,18 @@ fun SwitchUserContent(
+ 
+     when (val st = state.loading) {
+         is LoadingState.Error -> {
+-            ErrorMessage(st, modifier)
++            Column(
++                modifier = modifier.padding(24.dp).fillMaxWidth(),
++                horizontalAlignment = Alignment.CenterHorizontally,
++                verticalArrangement = Arrangement.spacedBy(12.dp),
++            ) {
++                ErrorMessage(st, Modifier)
++                TextButton(stringRes = R.string.dragon_retry, onClick = viewModel::init)
++                TextButton(
++                    stringRes = R.string.switch_servers,
++                    onClick = { viewModel.setupNavigationManager.navigateTo(SetupDestination.ServerList) },
++                )
++            }
+         }
+ 
+         LoadingState.Loading,
+@@ -147,7 +165,7 @@ fun SwitchUserContent(
+                         verticalArrangement = Arrangement.spacedBy(8.dp),
+                     ) {
+                         Text(
+-                            text = stringResource(R.string.select_user),
++                            text = stringResource(if (state.bonfireProfiles != null) R.string.dragon_who_watches else R.string.select_user),
+                             style = MaterialTheme.typography.displaySmall,
+                             color = MaterialTheme.colorScheme.onSurface,
+                         )
+@@ -157,31 +175,46 @@ fun SwitchUserContent(
+                             color = MaterialTheme.colorScheme.onSurface,
+                         )
+                     }
+-                    UserList(
+-                        users = state.users,
+-                        currentUser = currentUser,
+-                        onSwitchUser = { user ->
+-                            if (user.accessToken == null || user.requireLogin) {
+-                                showAddUserDialog(user)
+-                            } else if (user.hasPin) {
+-                                switchUserWithPin = user
+-                            } else {
+-                                trySwitchUser(user)
+-                            }
+-                        },
+-                        onAddUser = {
+-                            showAddUserDialog(null)
+-                        },
+-                        onRemoveUser = { user ->
+-                            viewModel.removeUser(user)
+-                        },
+-                        onSwitchServer = {
+-                            viewModel.setupNavigationManager.navigateTo(
+-                                SetupDestination.ServerList,
+-                            )
+-                        },
+-                        modifier = Modifier.fillMaxWidth(),
+-                    )
++                    val profiles = state.bonfireProfiles
++                    if (profiles != null) {
++                        BonfireProfilePicker(
++                            profiles = profiles,
++                            avatarUrl = viewModel::bonfireAvatar,
++                            busy = state.bonfireBusy,
++                            error = state.bonfireError,
++                            onSelect = viewModel::switchBonfireProfile,
++                            onOtherAccount = viewModel::signInAnotherBonfireAccount,
++                            onSwitchServer = { viewModel.setupNavigationManager.navigateTo(SetupDestination.ServerList) },
++                            modifier = Modifier.fillMaxWidth(),
++                        )
++                    } else {
++                        UserList(
++                            users = state.users,
++                            currentUser = currentUser,
++                            onSwitchUser = { user ->
++                                if (state.bonfireEnabled || user.accessToken == null || user.requireLogin) {
++                                    showAddUserDialog(user)
++                                } else if (user.hasPin) {
++                                    switchUserWithPin = user
++                                } else {
++                                    trySwitchUser(user)
++                                }
++                            },
++                            onAddUser = {
++                                showAddUserDialog(null)
++                            },
++                            onRemoveUser = { user ->
++                                viewModel.removeUser(user)
++                            },
++                            onSwitchServer = {
++                                viewModel.setupNavigationManager.navigateTo(
++                                    SetupDestination.ServerList,
++                                )
++                            },
++                            modifier = Modifier.fillMaxWidth(),
++                        )
++                    }
++
+                 }
+                 val resources = LocalResources.current
+                 val message =
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserViewModel.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserViewModel.kt
+index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..d28c92824c9ab9c8e60944ccf887a6dfec9ae1db 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserViewModel.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserViewModel.kt
+@@ -5,6 +5,10 @@ import androidx.lifecycle.ViewModel
+ import androidx.lifecycle.viewModelScope
+ import com.github.damontecres.wholphin.R
+ import com.github.damontecres.wholphin.WholphinApplication
++import com.github.damontecres.wholphin.data.CurrentUser
++import com.github.damontecres.wholphin.dragon.BonfireApi
++import com.github.damontecres.wholphin.dragon.BonfireException
++import com.github.damontecres.wholphin.dragon.BonfireProfile
+ import com.github.damontecres.wholphin.data.JellyfinServerDao
+ import com.github.damontecres.wholphin.data.ServerRepository
+ import com.github.damontecres.wholphin.data.model.JellyfinServer
+@@ -31,6 +35,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.StateFlow
+ import kotlinx.coroutines.flow.update
+ import kotlinx.coroutines.withContext
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.sync.withLock
++import java.time.ZonedDateTime
+ import org.jellyfin.sdk.Jellyfin
+ import org.jellyfin.sdk.api.client.HttpClientOptions
+ import org.jellyfin.sdk.api.client.exception.InvalidStatusException
+@@ -56,6 +63,7 @@ class SwitchUserViewModel
+         val navigationManager: NavigationManager,
+         val setupNavigationManager: SetupNavigationManager,
+         val imageUrlService: ImageUrlService,
++        private val bonfire: BonfireApi,
+         @Assisted val server: JellyfinServer,
+     ) : ViewModel() {
+         @AssistedFactory
+@@ -67,6 +75,138 @@ class SwitchUserViewModel
+         val state: StateFlow<SwitchUserState> = _state
+ 
+         private var quickConnectJob: Job? = null
++        private var bonfireAnchor: JellyfinUser? = null
++        private val switchMutex = Mutex()
++
++        fun bonfireAvatar(profile: BonfireProfile): String? = bonfire.avatar(server.url, profile)
++
++        private suspend fun loadBonfireProfiles(anchor: JellyfinUser) {
++            val token = requireNotNull(anchor.accessToken)
++            val profiles = bonfire.list(server.url, token)
++            bonfireAnchor = anchor
++            _state.update { it.copy(bonfireEnabled = true, bonfireProfiles = profiles, bonfireBusy = false, bonfireError = null) }
++        }
++
++        // Initial login/Quick Connect must not grant access to media before the native picker.
++        private suspend fun finishAuthentication(current: CurrentUser) {
++            try {
++                if (bonfire.enabled(server.url)) {
++                    val protected = current.user.copy(requireLogin = true, pin = null)
++                    serverDao.addOrUpdateUser(protected)
++                    serverRepository.lockForProfilePicker()
++                    loadBonfireProfiles(protected)
++                } else {
++                    navigationManager.reloadHome()
++                    setupNavigationManager.navigateTo(SetupDestination.AppContent(current))
++                }
++            } catch (ex: Exception) {
++                serverRepository.lockForProfilePicker()
++                throw ex
++            }
++        }
++
++        fun switchBonfireProfile(profile: BonfireProfile, pin: String?) {
++            if (_state.value.bonfireBusy) return
++            _state.update { it.copy(bonfireBusy = true, bonfireError = null) }
++            viewModelScope.launchIO {
++                switchMutex.withLock {
++                    var issued: String? = null
++                    var committed = false
++                    try {
++                        val anchor = requireNotNull(bonfireAnchor)
++                        val oldToken = requireNotNull(anchor.accessToken)
++                        // Do not trust a cached PIN policy. The server validates every selection.
++                        val profiles = bonfire.list(server.url, oldToken)
++                        _state.update { it.copy(bonfireProfiles = profiles) }
++                        val fresh = profiles.firstOrNull { it.id == profile.id }
++                            ?: throw BonfireException(404, "profile_not_found")
++                        if (fresh.requiresPin && (pin == null || !pin.matches(Regex("[0-9]{4,8}")))) {
++                            throw BonfireException(400, "pin_missing")
++                        }
++                        val reply = bonfire.switch(server.url, oldToken, fresh.id, pin)
++                        issued = reply.activeProfileToken
++                        val target = serverDao.getUser(server.id, fresh.id)
++                            ?: JellyfinUser(id = fresh.id, name = fresh.profileName, serverId = server.id, accessToken = null)
++                        val next = target.copy(
++                            accessToken = reply.activeProfileToken,
++                            name = fresh.profileName,
++                            pin = null,
++                            requireLogin = true,
++                            lastUsed = ZonedDateTime.now(),
++                        )
++                        val current = serverRepository.changeUser(server, next, expectedUserId = fresh.id)
++                        check(current.user.id == fresh.id)
++                        committed = true
++                        bonfireAnchor = current.user
++
++                        // Keep preferences, but erase other locally stored Bonfire tokens.
++                        val known = serverDao.getServer(server.id)?.users.orEmpty()
++                        val household = _state.value.bonfireProfiles.orEmpty().map { it.id }.toSet()
++                        for (user in known.filter { it.id != fresh.id && it.id in household }) {
++                            serverDao.addOrUpdateUser(user.copy(accessToken = null, pin = null, requireLogin = true))
++                        }
++                        if (oldToken != reply.activeProfileToken) {
++                            try {
++                                bonfire.logout(server.url, oldToken)
++                            } catch (ex: CancellationException) {
++                                throw ex
++                            } catch (_: Exception) {
++                                // No local route to the replaced token; do not log the token.
++                                Timber.w("Bonfire previous session logout failed")
++                            }
++                        }
++                        navigationManager.reloadHome()
++                        setupNavigationManager.navigateTo(SetupDestination.AppContent(current))
++                    } catch (ex: CancellationException) {
++                        throw ex
++                    } catch (ex: Exception) {
++                        serverRepository.lockForProfilePicker()
++                        if (!committed) {
++                            issued?.let { token ->
++                                try { bonfire.logout(server.url, token) } catch (_: Exception) { }
++                            }
++                        }
++                        _state.update {
++                            it.copy(bonfireError = when ((ex as? BonfireException)?.status) {
++                                401 -> R.string.dragon_session_expired
++                                429 -> R.string.dragon_rate_limit
++                                400 -> if ((ex as? BonfireException)?.code in listOf("pin_wrong", "pin_missing", "pin_format")) R.string.dragon_wrong_pin else R.string.dragon_switch_failed
++                                else -> R.string.dragon_switch_failed
++                            })
++                        }
++                    } finally {
++                        _state.update { it.copy(bonfireBusy = false) }
++                    }
++                }
++            }
++        }
++
++        fun signInAnotherBonfireAccount() {
++            if (_state.value.bonfireBusy) return
++            _state.update { it.copy(bonfireBusy = true) }
++            viewModelScope.launchIO {
++                switchMutex.withLock {
++                    try {
++                        serverRepository.lockForProfilePicker()
++                        val anchor = bonfireAnchor
++                        if (anchor != null) {
++                            serverDao.addOrUpdateUser(anchor.copy(accessToken = null, requireLogin = true, pin = null))
++                            anchor.accessToken?.let {
++                                try { bonfire.logout(server.url, it) } catch (ex: CancellationException) { throw ex } catch (_: Exception) { }
++                            }
++                        }
++                        bonfireAnchor = null
++                        _state.update { it.copy(bonfireProfiles = null, bonfireError = null) }
++                    } catch (ex: CancellationException) {
++                        throw ex
++                    } catch (_: Exception) {
++                        _state.update { it.copy(bonfireError = R.string.dragon_switch_failed) }
++                    } finally {
++                        _state.update { it.copy(bonfireBusy = false) }
++                    }
++                }
++            }
++        }
+ 
+         fun clearSwitchUserState() {
+             _state.update { it.copy(switchUserState = LoadingState.Pending) }
+@@ -77,15 +217,31 @@ class SwitchUserViewModel
+         }
+ 
+         fun init() {
+-            viewModelScope.launchDefault {
+-                serverRepository.switchServerOrUser()
+-            }
++            serverRepository.lockForProfilePicker()
++            bonfireAnchor = null
+             quickConnectJob?.cancel()
+             viewModelScope.launchIO {
+                 _state.update { SwitchUserState() }
+                 try {
++                    val enabled = bonfire.enabled(server.url)
++                    _state.update { it.copy(bonfireEnabled = enabled) }
+                     val serverUsers = getUsers()
+                     val (serverVersion, supported) = checkServerVersion()
++                    if (enabled) {
++                        val stored = serverDao.getServer(server.id)?.users.orEmpty()
++                        val anchor = stored.filter { !it.accessToken.isNullOrBlank() }
++                            .maxByOrNull { it.lastUsed ?: ZonedDateTime.parse("2000-01-01T00:00:00Z") }
++                        if (anchor != null) {
++                            try {
++                                val protected = anchor.copy(requireLogin = true, pin = null)
++                                serverDao.addOrUpdateUser(protected)
++                                loadBonfireProfiles(protected)
++                            } catch (ex: BonfireException) {
++                                if (ex.status != 401) throw ex
++                                serverDao.addOrUpdateUser(anchor.copy(accessToken = null, requireLogin = true, pin = null))
++                            }
++                        }
++                    }
+                     _state.update {
+                         it.copy(
+                             loading = LoadingState.Success,
+@@ -131,6 +287,9 @@ class SwitchUserViewModel
+         fun trySwitchUser(user: JellyfinUser): Deferred<SwitchUserResult> =
+             viewModelScope.async(WholphinDispatchers.IO) {
+                 try {
++                    if (_state.value.bonfireEnabled) {
++                        return@async SwitchUserResult.Error(context.getString(R.string.dragon_sign_in_required), true)
++                    }
+                     val current = serverRepository.changeUser(server, user)
+                     navigationManager.reloadHome()
+                     setupNavigationManager.navigateTo(SetupDestination.AppContent(current))
+@@ -180,7 +339,7 @@ class SwitchUserViewModel
+                     )
+                     val current =
+                         serverRepository.changeUser(server.url, authenticationResult, existingUser)
+-                    setupNavigationManager.navigateTo(SetupDestination.AppContent(current))
++                    finishAuthentication(current)
+                 } catch (ex: Exception) {
+                     Timber.e(ex, "Error logging in user")
+                     if (ex is InvalidStatusException && ex.status == 401) {
+@@ -226,7 +385,7 @@ class SwitchUserViewModel
+                                 authenticationResult,
+                                 existingUser,
+                             )
+-                        setupNavigationManager.navigateTo(SetupDestination.AppContent(current))
++                        finishAuthentication(current)
+                     } catch (_: CancellationException) {
+                         // no-op, user may have canceled
+                     } catch (ex: Exception) {
+@@ -271,7 +430,7 @@ class SwitchUserViewModel
+                         .orEmpty()
+                         .map {
+                             JellyfinUserAndImage(
+-                                user = it,
++                                user = if (_state.value.bonfireEnabled) it.copy(accessToken = null, pin = null, requireLogin = true) else it,
+                                 imageUrl = api.imageApi.getUserImageUrl(it.id),
+                                 known = true,
+                             )
+@@ -340,6 +499,10 @@ data class SwitchUserState(
+     val quickConnectEnabled: Boolean = false,
+     val quickConnectStatus: QuickConnectResult? = null,
+     val users: List<JellyfinUserAndImage> = emptyList(),
++    val bonfireEnabled: Boolean = false,
++    val bonfireProfiles: List<BonfireProfile>? = null,
++    val bonfireBusy: Boolean = false,
++    val bonfireError: Int? = null,
+     // LoadingState for while adding/switching users
+     val switchUserState: LoadingState = LoadingState.Pending,
+     val loginAttempts: Int = 0,
+diff --git a/app/src/main/res/drawable/dragon_tv_banner.xml b/app/src/main/res/drawable/dragon_tv_banner.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..a0a731218e050f62648dbc165c9e1465b6c770f5
+--- /dev/null
++++ b/app/src/main/res/drawable/dragon_tv_banner.xml
+@@ -0,0 +1,5 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="320dp" android:height="180dp" android:viewportWidth="320" android:viewportHeight="180">
++ <path android:fillColor="#171221" android:pathData="M0,0h320v180h-320z"/>
++ <path android:fillColor="#805487" android:pathData="M160,35 L90,57 107,109 141,89 132,126 160,151 188,126 179,89 213,109 230,57 Z"/>
++ <path android:fillColor="#5DC3AC" android:pathData="M160,63 L172,82 160,101 148,82 Z M132,55 L140,67 132,79 124,67 Z M188,55 L196,67 188,79 180,67 Z M160,115 L168,127 160,139 152,127 Z"/>
++</vector>
+diff --git a/app/src/main/res/drawable/dragon_tv_launcher.xml b/app/src/main/res/drawable/dragon_tv_launcher.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..1d6646391fae78898ba83a19ea7c56e84edd9e70
+--- /dev/null
++++ b/app/src/main/res/drawable/dragon_tv_launcher.xml
+@@ -0,0 +1,5 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
++ <path android:fillColor="#171221" android:pathData="M0,0h108v108h-108z"/>
++ <path android:fillColor="#805487" android:pathData="M54,24 L20,37 31,61 46,51 40,68 54,85 68,68 62,51 77,61 88,37 Z"/>
++ <path android:fillColor="#5DC3AC" android:pathData="M54,38 L60,48 54,58 48,48 Z M39,35 L43,41 39,47 35,41 Z M69,35 L73,41 69,47 65,41 Z M54,65 L58,71 54,77 50,71 Z"/>
++</vector>
+diff --git a/app/src/main/res/values-fr/dragon_strings.xml b/app/src/main/res/values-fr/dragon_strings.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..96b67d37213af8c91e6809da4f20a847690f8301
+--- /dev/null
++++ b/app/src/main/res/values-fr/dragon_strings.xml
+@@ -0,0 +1,13 @@
++<resources>
++    <string name="dragon_who_watches">Qui regarde ?</string>
++    <string name="dragon_other_account">Changer de compte</string>
++    <string name="dragon_pin_required">PIN requis</string>
++    <string name="dragon_pin_prompt">Saisissez le PIN du profil (4 à 8 chiffres)</string>
++    <string name="dragon_switching">Ouverture du profil…</string>
++    <string name="dragon_session_expired">Session expirée. Reconnectez-vous à votre compte.</string>
++    <string name="dragon_rate_limit">Trop de tentatives. Patientez avant de réessayer.</string>
++    <string name="dragon_wrong_pin">PIN incorrect ou manquant.</string>
++    <string name="dragon_switch_failed">Impossible d\'ouvrir ce profil. Vérifiez le serveur et les autorisations.</string>
++    <string name="dragon_sign_in_required">Connectez-vous à votre compte Jellyfin pour choisir un profil Bonfire.</string>
++    <string name="dragon_retry">Réessayer</string>
++</resources>
+diff --git a/app/src/main/res/values/dragon_strings.xml b/app/src/main/res/values/dragon_strings.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..f30660d2777f64632cd7add8dd482f99e6833d8c
+--- /dev/null
++++ b/app/src/main/res/values/dragon_strings.xml
+@@ -0,0 +1,13 @@
++<resources>
++    <string name="dragon_who_watches">Who is watching?</string>
++    <string name="dragon_other_account">Use another account</string>
++    <string name="dragon_pin_required">PIN required</string>
++    <string name="dragon_pin_prompt">Enter your profile PIN (4–8 digits)</string>
++    <string name="dragon_switching">Opening profile…</string>
++    <string name="dragon_session_expired">Session expired. Sign in with your account again.</string>
++    <string name="dragon_rate_limit">Too many attempts. Please wait before trying again.</string>
++    <string name="dragon_wrong_pin">Incorrect or missing PIN.</string>
++    <string name="dragon_switch_failed">Unable to open this profile. Check the server and profile permissions.</string>
++    <string name="dragon_sign_in_required">Sign in to your Jellyfin account to select a Bonfire profile.</string>
++    <string name="dragon_retry">Retry</string>
++</resources>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index cf49b425259b76cb9ab260c2bcf2f780ca006d4f..6477850ff6b61fb158d4d11e4eef887b9d3f3845 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1,6 +1,6 @@
+ <resources>
+-    <string name="app_name" translatable="false">Wholphin</string>
+-    <string name="app_name_long" translatable="false">Wholphin</string>
++    <string name="app_name" translatable="false">Dragon TV</string>
++    <string name="app_name_long" translatable="false">Dragon TV</string>
+ 
+     <string name="about">About</string>
+     <string name="active_recordings">Active Recordings</string>
+diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/BonfireContractTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/BonfireContractTest.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..f94deaaede3a51877610865d3168d2c4ce2f74c1
+--- /dev/null
++++ b/app/src/test/java/com/github/damontecres/wholphin/dragon/BonfireContractTest.kt
+@@ -0,0 +1,53 @@
++package com.github.damontecres.wholphin.dragon
++
++import org.junit.Assert.*
++import org.junit.Test
++import java.util.UUID
++
++class BonfireContractTest {
++    private val id = "8e3cdfa5-79a8-4bb9-bd9a-0e96b7dc974a"
++
++    @Test
++    fun profileWithPinAndUnknownFields() {
++        val profile = BonfireApi.json.decodeFromString<List<BonfireProfile>>(
++            """[{"profileUserId":"$id","profileName":"Test","requiresPin":true,"avatarInitial":"T","futureField":42}]"""
++        ).single()
++        assertTrue(profile.requiresPin)
++        assertEquals(UUID.fromString(id), profile.id)
++        assertEquals("T", profile.avatarInitial)
++    }
++
++    @Test
++    fun unprotectedProfileAndOptionalFields() {
++        val profile = BonfireApi.json.decodeFromString<BonfireProfile>(
++            """{"profileUserId":"$id","profileName":"Test","requiresPin":false}"""
++        )
++        assertFalse(profile.requiresPin)
++        assertNull(profile.profileImage)
++    }
++
++    @Test
++    fun switchMakesNoRequestToRevokeOldTokenBeforePersistence() {
++        val encoded = BonfireApi.json.encodeToString(SwitchRequest.serializer(), SwitchRequest(id))
++        assertTrue(encoded.contains(id))
++        assertFalse(encoded.contains("pin"))
++        assertFalse(encoded.contains("true"))
++    }
++
++    @Test
++    fun tokenNeverAppearsInResponseToString() {
++        val response = BonfireApi.json.decodeFromString<SwitchResponse>(
++            """{"activeProfileToken":"sensitive-test-token","jellyfinUserId":"$id","libraryArtwork":[]}"""
++        )
++        assertFalse(response.toString().contains("sensitive-test-token"))
++        assertEquals(id, response.jellyfinUserId)
++    }
++
++    @Test
++    fun supportedApiInfoVersionsAndDisabledState() {
++        assertEquals(1, BonfireApi.json.decodeFromString<BonfireInfo>("{}").apiVersion)
++        val info = BonfireApi.json.decodeFromString<BonfireInfo>("""{"apiVersion":2,"disabled":true}""")
++        assertEquals(2, info.apiVersion)
++        assertTrue(info.disabled)
++    }
++}
