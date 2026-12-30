@@ -1,0 +1,110 @@
+name: Verify Dragon TV alpha02
+on:
+  push:
+    branches: [qa/alpha02]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  http-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: damontecres/Wholphin
+          ref: c530f5c5f6092880fb21ab29b4f300a74aa66b3b
+          fetch-depth: 0
+          path: wholphin
+          persist-credentials: false
+      - name: Apply exact alpha02 patch
+        run: |
+          bash scripts/apply.sh wholphin
+          cp qa/BonfireHttpTest.kt wholphin/app/src/test/java/com/github/damontecres/wholphin/dragon/
+      - uses: ./wholphin/.github/actions/setup
+      - name: Test production HTTP client and response contracts
+        working-directory: wholphin
+        run: ./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --no-daemon
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-http-test-results
+          path: wholphin/app/build/test-results/testDefaultDebugUnitTest/
+  tv-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download exact compiled alpha02 APK
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52837631334
+          repository: floxiby/DragonTV
+          name: DragonTV-0.1.0-alpha02-apks
+          path: apks
+      - name: Verify packaged application identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t apks < <(find apks -type f -name 'DragonTV-default-debug-0.1.0-alpha02-2.apk')
+          [[ ${#apks[@]} -eq 1 ]]
+          cp "${apks[0]}" DragonTV-DEV.apk
+          sha256sum DragonTV-DEV.apk
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
+          "$aapt" dump badging DragonTV-DEV.apk > badging.txt
+          grep -F "package: name='fr.dragon.tv.debug'" badging.txt
+          grep -F "versionName='0.1.0-alpha02'" badging.txt
+          grep -F "application-label:'Dragon TV (DEV)'" badging.txt
+          grep -F "leanback-launchable-activity:" badging.txt
+      - name: Prepare Android TV emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo chmod 666 /dev/kvm
+          sdkmanager --install "platform-tools" "emulator" "system-images;android-34;android-tv;x86_64"
+          echo no | avdmanager create avd --force --name DragonTVQA --package "system-images;android-34;android-tv;x86_64"
+      - name: Install and open the APK on Android TV
+        shell: bash
+        run: |
+          set -euo pipefail
+          emulator -avd DragonTVQA -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 > emulator.log 2>&1 &
+          timeout 360 bash -c 'adb wait-for-device; until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 5; done'
+          adb shell pm list features | grep 'android.software.leanback'
+          adb shell input keyevent 82
+          adb install -r DragonTV-DEV.apk
+          adb logcat -c
+          adb shell am start -W -n fr.dragon.tv.debug/com.github.damontecres.wholphin.MainActivity | tee launch.txt
+          grep -q "Status: ok" launch.txt
+          sleep 20
+          adb shell pidof fr.dragon.tv.debug
+          adb shell dumpsys activity activities > activity.txt
+          grep -E "mResumedActivity.*fr.dragon.tv.debug|topResumedActivity.*fr.dragon.tv.debug" activity.txt
+          adb shell uiautomator dump /sdcard/dragon-qa.xml
+          adb pull /sdcard/dragon-qa.xml screen.xml
+          adb shell screencap -p /sdcard/dragon-qa.png
+          adb pull /sdcard/dragon-qa.png screen.png
+          grep -q 'fr.dragon.tv.debug' screen.xml
+      - name: Capture crash logs and stop emulator
+        if: always()
+        shell: bash
+        run: |
+          adb logcat -d -s AndroidRuntime > android-runtime.log || true
+          adb emu kill || true
+          if grep -F 'Process: fr.dragon.tv.debug' android-runtime.log; then
+            echo "Dragon TV crash detected" >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-tv-smoke-evidence
+          path: |
+            badging.txt
+            emulator.log
+            launch.txt
+            activity.txt
+            screen.xml
+            screen.png
+            android-runtime.log
