@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index 8e8b259fa9d825454128dae3d811b95c43dd15e8..a2e515771935f3e8b97a9ae733f6865b92d65eca 100644
+index 8e8b259fa9d825454128dae3d811b95c43dd15e8..0a2bc6199e3d9ff00aa922f295b771841f88da70 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -72,11 +72,11 @@ configure<ApplicationExtension> {
@@ -12,12 +12,23 @@ index 8e8b259fa9d825454128dae3d811b95c43dd15e8..a2e515771935f3e8b97a9ae733f6865b
          targetSdk = libs.versions.targetSdk.getInt()
 -        versionCode = gitTags.trim().lines().size
 -        versionName = gitDescribe.trim().removePrefix("v").ifBlank { "0.0.0" }
-+        versionCode = 3
-+        versionName = "0.1.0-alpha03"
++        versionCode = 4
++        versionName = "0.1.1-alpha01"
          testInstrumentationRunner = "com.github.damontecres.wholphin.test.WholphinTestRunner"
  
          buildConfigField("long", "BUILD_TIME", System.currentTimeMillis().toString())
-@@ -125,9 +125,15 @@ configure<ApplicationExtension> {
+@@ -86,8 +86,9 @@ configure<ApplicationExtension> {
+         if (shouldSign.get()) {
+             create("ci") {
+                 file("ci.keystore").writeBytes(
+-                    Base64.getDecoder().decode(System.getenv("SIGNING_KEY")),
++                    Base64.getDecoder().decode(System.getenv("SIGNING_KEY").trim()),
+                 )
++                storeType = "PKCS12"
+                 keyAlias = System.getenv("KEY_ALIAS")
+                 keyPassword = System.getenv("KEY_PASSWORD")
+                 storePassword = System.getenv("KEY_STORE_PASSWORD")
+@@ -125,9 +126,15 @@ configure<ApplicationExtension> {
          }
  
          debug {
@@ -32,20 +43,11 @@ index 8e8b259fa9d825454128dae3d811b95c43dd15e8..a2e515771935f3e8b97a9ae733f6865b
 +                getDefaultProguardFile("proguard-android-optimize.txt"),
 +                "proguard-rules.pro",
 +            )
-+            signingConfig = signingConfigs.getByName("debug")
++            signingConfig = signingConfigs.getByName(if (shouldSign.get()) "ci" else "debug")
              applicationIdSuffix = ".debug"
          }
      }
-@@ -147,7 +153,7 @@ configure<ApplicationExtension> {
-             dimension = "version"
-             isDefault = true
-             manifestPlaceholders += mapOf(featureLeanback to false)
--            setFeatureFlag(featureUpdate, true)
-+            setFeatureFlag(featureUpdate, false)
-             setFeatureFlag(featureDiscover, true)
-         }
-         create("appstore") {
-@@ -221,7 +227,7 @@ androidComponents {
+@@ -221,7 +228,7 @@ androidComponents {
                          .getFilter(FilterConfiguration.FilterType.ABI)
                          .let { if (it != null) "-${it.identifier}" else "" }
                  val outputFileName =
@@ -97,10 +99,31 @@ index aad5c5b505c88f37436137f1b2ed78e61f239cc8..e65892289402ff9271ace70df1a46079
  
          <provider
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/MainActivity.kt b/app/src/main/java/com/github/damontecres/wholphin/MainActivity.kt
-index c9eb61ebacb9953f5aee7aa37c4edf5373db01f0..49712cbdbc3057df0af5979a00d60049bee8233e 100644
+index c9eb61ebacb9953f5aee7aa37c4edf5373db01f0..35076b75e0ce2e672bd5f7d510ced6fb861b858c 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/MainActivity.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/MainActivity.kt
-@@ -444,16 +444,7 @@ class MainActivityViewModel
+@@ -31,6 +31,7 @@ import androidx.navigation3.runtime.NavBackStack
+ import androidx.tv.material3.ExperimentalTvMaterial3Api
+ import androidx.tv.material3.MaterialTheme
+ import androidx.tv.material3.Surface
++import com.github.damontecres.wholphin.dragon.DragonDiagnostics
+ import com.github.damontecres.wholphin.data.ServerRepository
+ import com.github.damontecres.wholphin.preferences.AppPreferences
+ import com.github.damontecres.wholphin.preferences.PlayerBackend
+@@ -434,9 +435,12 @@ class MainActivityViewModel
+         fun appStart(intent: Intent?) {
+             viewModelScope.launchDefault {
+                 mutex.withLock {
++                    val diagStart = DragonDiagnostics.begin()
++                    var diagOk = true
+                     try {
+                         handleAppUpgrade()
+                     } catch (ex: Exception) {
++                        diagOk = false
+                         Timber.e(ex, "Error during app upgrade!")
+                         showToast(
+                             context,
+@@ -444,21 +448,15 @@ class MainActivityViewModel
                          )
                      }
  
@@ -118,7 +141,15 @@ index c9eb61ebacb9953f5aee7aa37c4edf5373db01f0..49712cbdbc3057df0af5979a00d60049
                      try {
                          handleAppStart()
                      } catch (ex: Exception) {
-@@ -557,25 +548,14 @@ class MainActivityViewModel
++                        diagOk = false
+                         Timber.e(ex, "Error during appStart")
+                         setupNavigationManager.navigateTo(SetupDestination.ServerList)
++                    } finally {
++                        DragonDiagnostics.finish(DragonDiagnostics.Stage.STARTUP, diagStart, diagOk)
+                     }
+                 }
+             }
+@@ -557,25 +555,14 @@ class MainActivityViewModel
           */
          @VisibleForTesting
          internal suspend fun handleAppStart() {
@@ -617,6 +648,72 @@ index 0000000000000000000000000000000000000000..a6f8cdd5b762871f4b53143c2d416bdd
 +        }
 +    }
 +}
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonDiagnostics.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonDiagnostics.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..634467ea52099c46d3246f1f1c76f5bc184c6358
+--- /dev/null
++++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonDiagnostics.kt
+@@ -0,0 +1,26 @@
++package com.github.damontecres.wholphin.dragon
++
++import android.os.SystemClock
++import com.github.damontecres.wholphin.R
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.asStateFlow
++import kotlinx.coroutines.flow.update
++
++/** Local, bounded diagnostics for this process. No URLs, account names, tokens, PINs or log uploads. */
++object DragonDiagnostics {
++    enum class Stage(val title: Int) {
++        STARTUP(R.string.dragon_diag_startup),
++        PROFILES(R.string.dragon_diag_profiles),
++        SWITCH(R.string.dragon_diag_switch),
++        HOME(R.string.dragon_diag_home),
++        UPDATE(R.string.dragon_diag_update),
++    }
++    data class Sample(val milliseconds: Long, val success: Boolean)
++    private val _samples = MutableStateFlow<Map<Stage, Sample>>(emptyMap())
++    val samples = _samples.asStateFlow()
++    fun begin(): Long = SystemClock.elapsedRealtime()
++    fun finish(stage: Stage, started: Long, success: Boolean = true) {
++        val duration = (SystemClock.elapsedRealtime() - started).coerceAtLeast(0)
++        _samples.update { it + (stage to Sample(duration, success)) }
++    }
++}
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/preferences/AppPreference.kt b/app/src/main/java/com/github/damontecres/wholphin/preferences/AppPreference.kt
+index 68653272bc14f3e3a174697814d4992fcbb61dcc..5a48444a0d4cae7326570e46a12199d1bb3a8c6a 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/preferences/AppPreference.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/preferences/AppPreference.kt
+@@ -605,6 +605,13 @@ sealed interface AppPreference<Pref, T> {
+                 setter = { prefs, _ -> prefs },
+             )
+ 
++        val DragonDiagnostic =
++            AppClickablePreference<AppPreferences>(
++                title = R.string.dragon_diagnostics,
++                getter = { },
++                setter = { prefs, _ -> prefs },
++            )
++
+         val Update =
+             AppClickablePreference<AppPreferences>(
+                 title = R.string.check_for_updates,
+@@ -1216,6 +1223,7 @@ val basicPreferences =
+             preferences =
+                 buildList {
+                     add(AppPreference.InstalledVersion)
++                    add(AppPreference.DragonDiagnostic)
+                     if (UpdateChecker.ACTIVE) {
+                         add(AppPreference.Update)
+                     }
+@@ -1372,7 +1380,6 @@ val advancedPreferences =
+                     preferences =
+                         listOf(
+                             AppPreference.AutoCheckForUpdates,
+-                            AppPreference.UpdateUrl,
+                         ),
+                 ),
+             )
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/services/AppUpgradeHandler.kt b/app/src/main/java/com/github/damontecres/wholphin/services/AppUpgradeHandler.kt
 index 17312378d3227faacc9f02ecc1fb7f7a9903d580..1c07f38ee7cfafeefbd4ae1bfb5b4368e6db53ab 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/services/AppUpgradeHandler.kt
@@ -637,6 +734,811 @@ index 17312378d3227faacc9f02ecc1fb7f7a9903d580..1c07f38ee7cfafeefbd4ae1bfb5b4368
              } catch (ex: Exception) {
                  Timber.e(ex, "Exception during app upgrade")
              }
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/services/UpdateChecker.kt b/app/src/main/java/com/github/damontecres/wholphin/services/UpdateChecker.kt
+index a00de8e4df246b9f31032d3ec3ba2235f92d7327..9352658a03583358161546deda8f8b9741a0d0b6 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/services/UpdateChecker.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/services/UpdateChecker.kt
+@@ -1,21 +1,19 @@
+ package com.github.damontecres.wholphin.services
+ 
+-import android.Manifest
+ import android.annotation.SuppressLint
+-import android.content.ContentValues
+ import android.content.Context
+ import android.content.Intent
++import android.content.pm.PackageInfo
+ import android.content.pm.PackageManager
+ import android.net.Uri
+ import android.os.Build
+-import android.os.Environment
+-import android.provider.MediaStore
++import android.provider.Settings
+ import android.widget.Toast
+-import androidx.core.content.ContextCompat
+ import androidx.core.content.FileProvider
+ import androidx.core.content.edit
+ import androidx.preference.PreferenceManager
+ import com.github.damontecres.wholphin.BuildConfig
++import com.github.damontecres.wholphin.dragon.DragonDiagnostics
+ import com.github.damontecres.wholphin.R
+ import com.github.damontecres.wholphin.services.UpdateChecker.Companion.ASSET_NAME
+ import com.github.damontecres.wholphin.services.hilt.StandardOkHttpClient
+@@ -24,337 +22,258 @@ import com.github.damontecres.wholphin.ui.showToast
+ import com.github.damontecres.wholphin.util.Version
+ import com.github.damontecres.wholphin.util.WholphinDispatchers
+ import dagger.hilt.android.qualifiers.ApplicationContext
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.currentCoroutineContext
++import kotlinx.coroutines.ensureActive
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.sync.withLock
+ import kotlinx.coroutines.withContext
+ import kotlinx.serialization.Serializable
+-import kotlinx.serialization.json.Json
+-import kotlinx.serialization.json.JsonArray
+-import kotlinx.serialization.json.JsonObject
+-import kotlinx.serialization.json.contentOrNull
+-import kotlinx.serialization.json.jsonArray
+-import kotlinx.serialization.json.jsonObject
+-import kotlinx.serialization.json.jsonPrimitive
++import kotlinx.serialization.json.*
+ import okhttp3.OkHttpClient
+ import okhttp3.Request
+-import okhttp3.Response
+-import timber.log.Timber
++import java.io.ByteArrayOutputStream
+ import java.io.File
+ import java.io.InputStream
+ import java.io.OutputStream
+-import java.util.Date
++import java.security.MessageDigest
++import java.util.concurrent.TimeUnit
+ import javax.inject.Inject
+ import javax.inject.Singleton
+-import kotlin.time.Duration.Companion.hours
+-import kotlin.time.Duration.Companion.milliseconds
+ 
+-/**
+- * Checks if an app update is available
+- */
+-@Singleton
+-class UpdateChecker
+-    @Inject
+-    constructor(
+-        @param:ApplicationContext private val context: Context,
+-        @param:StandardOkHttpClient private val okHttpClient: OkHttpClient,
+-    ) {
+-        companion object {
+-            const val ASSET_NAME = "Wholphin"
+-            const val APK_NAME = "$ASSET_NAME.apk"
++internal object DragonReleaseCatalog {
++    const val API = "https://api.github.com/repos/floxiby/DragonTV/releases"
++    const val ASSETS = "https://github.com/floxiby/DragonTV/releases/download/"
++    const val APK = "DragonTV-DEV.apk"
++    const val CHECKSUM = "DragonTV-DEV.apk.sha256"
++    const val CERTIFICATE = "DragonTV-DEV.cert-sha256"
++    const val MAX_APK = 250L * 1024 * 1024
+ 
+-            private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
++    fun url(version: Version, asset: String) = ASSETS + version.toString() + "/" + asset
+ 
+-            private val NOTE_REGEX = Regex("<!-- app-note:(.+) -->")
++    private fun JsonObject.string(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull
++    fun parse(value: JsonElement): Release? {
++        val root = value as? JsonObject ?: return null
++        if ((root["draft"] as? JsonPrimitive)?.booleanOrNull != false) return null
++        if ((root["prerelease"] as? JsonPrimitive)?.booleanOrNull != true) return null
++        val tag = root.string("tag_name") ?: return null
++        val version = Version.tryFromString(tag) ?: return null
++        if (version.alphaNumber == null || version.toString() != tag) return null
++        val assets = (root["assets"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
++        fun asset(name: String): JsonObject? = assets.singleOrNull { it.string("name") == name }
++            ?.takeIf { it.string("browser_download_url") == url(version, name) }
++        val apk = asset(APK)
++        val size = (apk?.get("size") as? JsonPrimitive)?.longOrNull?.takeIf { it in 1L..MAX_APK }
++        return Release(version, apk?.string("browser_download_url"), root.string("published_at"),
++            root.string("body"), emptyList(), asset(CHECKSUM)?.string("browser_download_url"),
++            asset(CERTIFICATE)?.string("browser_download_url"), size)
++    }
+ 
+-            val ACTIVE = BuildConfig.UPDATING_ENABLED
+-        }
++    fun installable(release: Release): Boolean =
++        release.version.alphaNumber != null &&
++            release.downloadUrl == url(release.version, APK) &&
++            release.checksumUrl == url(release.version, CHECKSUM) &&
++            release.certificateUrl == url(release.version, CERTIFICATE) &&
++            release.apkSize?.let { it in 1L..MAX_APK } == true
+ 
+-        /**
+-         * If the app hasn't recently checked, check for any updates and if there is one, show a toast message
+-         *
+-         * This is safe to call many times because it will only show the toast at most once every 12 hours
+-         */
+-        suspend fun maybeShowUpdateToast(
+-            updateUrl: String,
+-            showNegativeToast: Boolean = false,
+-        ) {
+-            val pref = PreferenceManager.getDefaultSharedPreferences(context)
+-            val now = Date()
+-            val lastUpdateCheckThreshold =
+-                pref
+-                    .getLong(context.getString(R.string.pref_key_update_last_check_threshold), 12)
+-                    .hours
+-            val lastUpdateCheck =
+-                pref.getLong(
+-                    context.getString(R.string.pref_key_update_last_check),
+-                    0,
+-                )
+-            val timeSince = (now.time - lastUpdateCheck).milliseconds
+-            Timber.v("Last successful update check was $timeSince ago")
+-            val installedVersion = getInstalledVersion()
+-            val latestRelease = getLatestRelease(updateUrl)
+-            if (latestRelease != null && latestRelease.version.isGreaterThan(installedVersion)) {
+-                Timber.v("Update available $installedVersion => ${latestRelease.version}")
+-                pref.edit {
+-                    putLong(context.getString(R.string.pref_key_update_last_check), now.time)
+-                }
+-                if (lastUpdateCheckThreshold >= timeSince) {
+-                    Timber.i(
+-                        "Skipping update notification, threshold is $lastUpdateCheckThreshold",
+-                    )
+-                } else {
+-                    showToast(
+-                        context,
+-                        "Update available: $installedVersion => ${latestRelease.version}!",
+-                        Toast.LENGTH_LONG,
+-                    )
+-                }
+-            } else {
+-                Timber.v("No update available for $installedVersion")
+-                if (showNegativeToast) {
+-                    showToast(
+-                        context,
+-                        "No updates available, $installedVersion is the latest!",
+-                        Toast.LENGTH_LONG,
+-                    )
+-                }
+-            }
+-        }
++    fun latest(json: JsonElement, installed: Version): Release? =
++        (json as? JsonArray).orEmpty().mapNotNull(::parse)
++            .filter { installable(it) && it.version.isGreaterThan(installed) }
++            .reduceOrNull { a, b -> if (b.version.isGreaterThan(a.version)) b else a }
+ 
+-        /**
+-         * Get the currently installed version
+-         */
+-        fun getInstalledVersion(): Version {
+-            val pkgInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+-            return Version.fromString(pkgInfo.versionName!!)
+-        }
++    fun checksum(text: String): String? =
++        Regex("""(?i)^([0-9a-f]{64})[ 	]+\*?DragonTV-DEV\.apk$""")
++            .matchEntire(text.trim())?.groupValues?.get(1)?.lowercase()
++
++    fun fingerprint(text: String): String? =
++        text.trim().takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }?.lowercase()
++
++    fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
++
++    fun acceptsPackage(installedCode: Long, archiveCode: Long, installedPackage: String,
++        archivePackage: String, offered: Version, archiveVersion: String?, installedSigners: Set<String>,
++        archiveSigners: Set<String>, publishedSigner: String): Boolean =
++        archiveCode > installedCode && installedPackage == archivePackage &&
++            Version.tryFromString(archiveVersion) == offered &&
++            installedSigners == setOf(publishedSigner) && archiveSigners == installedSigners
++}
++
++/** Dragon TV's own update channel. Never uses the legacy, editable Wholphin update URL. */
++@Singleton
++class UpdateChecker @Inject constructor(
++    @param:ApplicationContext private val context: Context,
++    @param:StandardOkHttpClient okHttpClient: OkHttpClient,
++) {
++    companion object {
++        // Kept only for the legacy pure getDownloadUrl helper below and its upstream tests.
++        const val ASSET_NAME = "Wholphin"
++        const val APK_NAME = DragonReleaseCatalog.APK
++        private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
++        val ACTIVE = BuildConfig.UPDATING_ENABLED
++    }
++
++    private val client = okHttpClient.newBuilder().followSslRedirects(false)
++        .connectTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build()
++    private val checkClient = client.newBuilder().callTimeout(15, TimeUnit.SECONDS).build()
++    private val updateLock = Mutex()
++    private val checkLock = Mutex()
+ 
+-        suspend fun getRelease(version: Version): Release? {
+-            val url =
+-                "https://api.github.com/repos/damontecres/Wholphin/releases/tags/v${version.major}.${version.minor}.${version.patch}"
+-            return withContext(WholphinDispatchers.IO) {
+-                val request =
+-                    Request
+-                        .Builder()
+-                        .url(url)
+-                        .get()
+-                        .build()
+-                getRelease(request)
++    suspend fun maybeShowUpdateToast(updateUrl: String, showNegativeToast: Boolean = false) =
++        checkLock.withLock {
++            val prefs = PreferenceManager.getDefaultSharedPreferences(context)
++            val now = System.currentTimeMillis()
++            val key = "dragon.update.last_success"
++            val last = prefs.getLong(key, 0)
++            if (!showNegativeToast && now >= last && now - last < 12 * 60 * 60 * 1000L) return@withLock
++            val latest = getLatestRelease(updateUrl)
++            prefs.edit { putLong(key, now) }
++            if (latest != null) {
++                showToast(context, context.getString(R.string.dragon_update_available, latest.version.toString()), Toast.LENGTH_LONG)
++            } else if (showNegativeToast) {
++                showToast(context, context.getString(R.string.dragon_update_current), Toast.LENGTH_LONG)
+             }
+         }
+ 
+-        /**
+-         * Get the latest released version
+-         */
+-        suspend fun getLatestRelease(updateUrl: String): Release? =
+-            withContext(WholphinDispatchers.IO) {
+-                val request =
+-                    Request
+-                        .Builder()
+-                        .url(updateUrl)
+-                        .get()
+-                        .build()
+-                getRelease(request)
+-            }
++    fun getInstalledVersion(): Version =
++        Version.fromString(context.packageManager.getPackageInfo(context.packageName, 0).versionName!!)
+ 
+-        private fun getRelease(request: Request): Release? {
+-            return okHttpClient.newCall(request).execute().use {
+-                if (it.isSuccessful) {
+-                    val result = Json.parseToJsonElement(it.body.string())
+-                    val name = result.jsonObject["name"]?.jsonPrimitive?.contentOrNull
+-                    val version = Version.tryFromString(name)
+-                    val publishedAt =
+-                        result.jsonObject["published_at"]?.jsonPrimitive?.contentOrNull
+-                    val body = result.jsonObject["body"]?.jsonPrimitive?.contentOrNull
+-                    val downloadUrl =
+-                        result.jsonObject["assets"]
+-                            ?.jsonArray
+-                            ?.let { assets -> getDownloadUrl(assets, BuildConfig.DEBUG) }
+-                    Timber.v("version=$version, downloadUrl=$downloadUrl")
+-                    if (version != null) {
+-                        val notes =
+-                            if (body.isNotNullOrBlank()) {
+-                                NOTE_REGEX
+-                                    .findAll(body)
+-                                    .map { m ->
+-                                        m.groupValues[1]
+-                                    }.toList()
+-                            } else {
+-                                emptyList()
+-                            }
+-                        return@use Release(version, downloadUrl, publishedAt, body, notes)
+-                    } else {
+-                        Timber.w("Update version parsing failed. name=$name")
+-                    }
+-                } else {
+-                    Timber.w("Update check failed ${it.code}: ${it.message}")
+-                }
+-                return@use null
+-            }
++    suspend fun getRelease(version: Version): Release? = withContext(WholphinDispatchers.IO) {
++        if (version.alphaNumber == null) return@withContext null
++        val request = Request.Builder().url(DragonReleaseCatalog.API + "/tags/" + version.toString()).build()
++        checkClient.newCall(request).execute().use { r ->
++            if (r.code == 404) return@use null
++            check(r.isSuccessful) { "GitHub HTTP ${r.code}" }
++            DragonReleaseCatalog.parse(Json.parseToJsonElement(readSmall(r.body.byteStream(), 1024 * 1024)))
+         }
++    }
+ 
+-        /**
+-         * Download and install an update
+-         */
+-        @SuppressLint("RequestInstallPackagesPolicy")
+-        suspend fun installRelease(
+-            release: Release,
+-            callback: DownloadCallback,
+-        ) {
+-            withContext(WholphinDispatchers.IO) {
+-                cleanup()
+-                val request =
+-                    Request
+-                        .Builder()
+-                        .url(release.downloadUrl!!)
+-                        .get()
+-                        .build()
+-                okHttpClient.newCall(request).execute().use {
+-                    if (it.isSuccessful) {
+-                        Timber.v("Request successful for ${release.downloadUrl}")
+-                        callback.contentLength(it.body.contentLength())
+-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+-                            val contentValues =
+-                                ContentValues().apply {
+-                                    put(MediaStore.MediaColumns.DISPLAY_NAME, APK_NAME)
+-                                    put(MediaStore.MediaColumns.MIME_TYPE, APK_MIME_TYPE)
+-                                    put(
+-                                        MediaStore.MediaColumns.RELATIVE_PATH,
+-                                        Environment.DIRECTORY_DOWNLOADS,
+-                                    )
+-                                }
+-                            val resolver = context.contentResolver
+-                            val uri =
+-                                resolver.insert(
+-                                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+-                                    contentValues,
+-                                )
+-                            if (uri != null) {
+-                                it.body.byteStream().use { input ->
+-                                    resolver.openOutputStream(uri).use { output ->
+-                                        copyTo(input, output!!, callback = callback)
+-                                    }
+-                                }
++    @Suppress("UNUSED_PARAMETER")
++    suspend fun getLatestRelease(updateUrl: String): Release? = withContext(WholphinDispatchers.IO) {
++        val started = DragonDiagnostics.begin()
++        try {
++            val request = Request.Builder().url(DragonReleaseCatalog.API + "?per_page=50").build()
++            checkClient.newCall(request).execute().use { r ->
++                check(r.isSuccessful) { "GitHub HTTP ${r.code}" }
++                DragonReleaseCatalog.latest(Json.parseToJsonElement(readSmall(r.body.byteStream(), 4 * 1024 * 1024)), getInstalledVersion())
++            }.also { DragonDiagnostics.finish(DragonDiagnostics.Stage.UPDATE, started) }
++        } catch (ex: CancellationException) {
++            throw ex
++        } catch (ex: Exception) {
++            DragonDiagnostics.finish(DragonDiagnostics.Stage.UPDATE, started, false)
++            throw ex
++        }
++    }
+ 
+-                                val intent = Intent(Intent.ACTION_INSTALL_PACKAGE)
+-                                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+-                                intent.data = uri
+-                                context.startActivity(intent)
+-                            } else {
+-                                Timber.e("Resolver URI is null, trying fallback")
+-//                                showToast(context, "Unable to download the apk")
+-                                val targetFile = fallbackDownload(it, callback)
+-                                val intent = Intent(Intent.ACTION_INSTALL_PACKAGE)
+-                                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+-                                intent.data =
+-                                    FileProvider.getUriForFile(
+-                                        context,
+-                                        context.packageName + ".provider",
+-                                        targetFile,
+-                                    )
+-                                context.startActivity(intent)
+-                            }
+-                        } else {
+-                            val targetFile = fallbackDownload(it, callback)
+-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+-                                val intent = Intent(Intent.ACTION_INSTALL_PACKAGE)
+-                                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+-                                intent.data =
+-                                    FileProvider.getUriForFile(
+-                                        context,
+-                                        context.packageName + ".provider",
+-                                        targetFile,
+-                                    )
+-                                context.startActivity(intent)
+-                            } else {
+-                                val intent = Intent(Intent.ACTION_VIEW)
+-                                intent.setDataAndType(Uri.fromFile(targetFile), APK_MIME_TYPE)
+-                                intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+-                                context.startActivity(intent)
+-                            }
+-                        }
+-                    } else {
+-                        Timber.v("Request failed for ${release.downloadUrl}: ${it.code}")
+-                        showToast(context, "Error downloading the apk: ${it.code}")
+-                    }
+-                }
+-            }
++    private fun readSmall(input: InputStream, limit: Int): String = input.use {
++        val out = ByteArrayOutputStream()
++        val buffer = ByteArray(4096)
++        var count = it.read(buffer)
++        while (count != -1) {
++            check(out.size() + count <= limit) { "Update metadata too large" }
++            out.write(buffer, 0, count)
++            count = it.read(buffer)
+         }
++        out.toString(Charsets.UTF_8.name())
++    }
+ 
+-        private suspend fun fallbackDownload(
+-            response: Response,
+-            callback: DownloadCallback,
+-        ): File {
+-            val downloadDir =
+-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+-            downloadDir.mkdirs()
+-            val targetFile = File(downloadDir, APK_NAME)
+-            targetFile.outputStream().use { output ->
+-                response.body.byteStream().use { input ->
+-                    copyTo(input, output, callback = callback)
+-                }
+-            }
+-            return targetFile
++    private fun metadata(url: String): String =
++        checkClient.newCall(Request.Builder().url(url).build()).execute().use { r ->
++            check(r.isSuccessful && r.request.url.isHttps) { "Update metadata unavailable" }
++            readSmall(r.body.byteStream(), 1024)
+         }
+ 
+-        /**
+-         * Check if the app has permission to write the download
+-         */
+-        fun hasPermissions(): Boolean =
+-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
+-                (
+-                    ContextCompat.checkSelfPermission(
+-                        context,
+-                        Manifest.permission.WRITE_EXTERNAL_STORAGE,
+-                    ) == PackageManager.PERMISSION_GRANTED &&
+-                        ContextCompat.checkSelfPermission(
+-                            context,
+-                            Manifest.permission.READ_EXTERNAL_STORAGE,
+-                        ) == PackageManager.PERMISSION_GRANTED
+-                )
++    @Suppress("DEPRECATION")
++    private fun flags(): Int =
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PackageManager.GET_SIGNING_CERTIFICATES
++        else PackageManager.GET_SIGNATURES
++
++    @Suppress("DEPRECATION")
++    private fun versionCode(info: PackageInfo): Long =
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else info.versionCode.toLong()
+ 
+-        /**
+-         * Delete previously downloaded APKs
+-         */
+-        fun cleanup() {
++    @Suppress("DEPRECATION")
++    private fun signers(info: PackageInfo): Set<String> {
++        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.signingInfo?.apkContentsSigners else info.signatures
++        return signatures.orEmpty().map { DragonReleaseCatalog.hex(MessageDigest.getInstance("SHA-256").digest(it.toByteArray())) }.toSet()
++    }
++
++    private val dir get() = File(context.cacheDir, "dragon-updates")
++
++    /** Downloads only an authenticated update to private cache, then invokes Android's confirmation. */
++    @SuppressLint("RequestInstallPackagesPolicy")
++    suspend fun installRelease(release: Release, callback: DownloadCallback) = updateLock.withLock {
++        require(DragonReleaseCatalog.installable(release) && release.version.isGreaterThan(getInstalledVersion()))
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
++            withContext(WholphinDispatchers.Main) {
++                context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + context.packageName))
++                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
++            }
++            showToast(context, context.getString(R.string.dragon_update_permission), Toast.LENGTH_LONG)
++            return@withLock
++        }
++        withContext(WholphinDispatchers.IO) {
++            val expected = DragonReleaseCatalog.checksum(metadata(requireNotNull(release.checksumUrl)))
++                ?: error(context.getString(R.string.dragon_update_invalid))
++            val signer = DragonReleaseCatalog.fingerprint(metadata(requireNotNull(release.certificateUrl)))
++                ?: error(context.getString(R.string.dragon_update_invalid))
++            val installed = context.packageManager.getPackageInfo(context.packageName, flags())
++            check(signers(installed) == setOf(signer)) { context.getString(R.string.dragon_update_signature) }
++            dir.mkdirs()
++            cleanup()
++            val part = File(dir, "pending.apk.part")
++            val target = File(dir, APK_NAME)
+             try {
+-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+-                    context.contentResolver
+-                        .query(
+-                            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+-                            arrayOf(
+-                                MediaStore.MediaColumns._ID,
+-                                MediaStore.Files.FileColumns.DISPLAY_NAME,
+-                            ),
+-                            "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ? AND ${MediaStore.MediaColumns.MIME_TYPE} = ?",
+-                            arrayOf(context.getString(R.string.app_name) + "%", APK_MIME_TYPE),
+-                            null,
+-                        )?.use { cursor ->
+-                            while (cursor.moveToNext()) {
+-                                val id = cursor.getString(0)
+-                                val displayName = cursor.getString(1)
+-                                Timber.v("id=$id, displayName=$displayName")
++                val digest = MessageDigest.getInstance("SHA-256")
++                var copied = 0L
++                val size = requireNotNull(release.apkSize)
++                callback.contentLength(size)
++                client.newCall(Request.Builder().url(requireNotNull(release.downloadUrl)).build()).execute().use { r ->
++                    check(r.isSuccessful && r.request.url.isHttps) { context.getString(R.string.dragon_update_invalid) }
++                    r.body.byteStream().use { input ->
++                        part.outputStream().use { output ->
++                            val buffer = ByteArray(64 * 1024)
++                            while (true) {
++                                currentCoroutineContext().ensureActive()
++                                val n = input.read(buffer)
++                                if (n == -1) break
++                                copied += n
++                                check(copied <= size && copied <= DragonReleaseCatalog.MAX_APK)
++                                digest.update(buffer, 0, n)
++                                output.write(buffer, 0, n)
++                                callback.bytesDownloaded(copied)
+                             }
+                         }
+-                    val deletedRows =
+-                        context.contentResolver.delete(
+-                            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+-                            "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ? AND ${MediaStore.MediaColumns.MIME_TYPE} = ?",
+-                            arrayOf("$ASSET_NAME%", APK_MIME_TYPE),
+-                        )
+-                    Timber.i("Deleted $deletedRows rows")
+-                } else {
+-                    val downloadDir =
+-                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+-                    val targetFile = File(downloadDir, APK_NAME)
+-                    if (targetFile.exists()) {
+-                        targetFile.delete()
+                     }
+                 }
++                check(copied == size && DragonReleaseCatalog.hex(digest.digest()) == expected) { context.getString(R.string.dragon_update_invalid) }
++                check(part.renameTo(target))
++                val archive = context.packageManager.getPackageArchiveInfo(target.absolutePath, flags())
++                    ?: error(context.getString(R.string.dragon_update_invalid))
++                check(DragonReleaseCatalog.acceptsPackage(versionCode(installed), versionCode(archive),
++                    context.packageName, archive.packageName, release.version, archive.versionName,
++                    signers(installed), signers(archive), signer)) { context.getString(R.string.dragon_update_invalid) }
++                currentCoroutineContext().ensureActive()
++                val uri = FileProvider.getUriForFile(context, context.packageName + ".provider", target)
++                withContext(WholphinDispatchers.Main) {
++                    context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, APK_MIME_TYPE)
++                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
++                }
+             } catch (ex: Exception) {
+-                Timber.e(ex, "Exception during cleanup")
+-            }
++                target.delete()
++                throw ex
++            } finally { part.delete() }
+         }
+     }
+ 
++    fun hasPermissions(): Boolean = true // private cache needs no external storage access
++
++    /** Do not delete other downloads or files outside this application's update cache. */
++    fun cleanup() {
++        File(dir, "pending.apk.part").delete()
++        File(dir, APK_NAME).delete()
++    }
++}
++
+ @Serializable
+ data class Release(
+     val version: Version,
+@@ -362,6 +281,9 @@ data class Release(
+     val publishedAt: String?,
+     val body: String?,
+     val notes: List<String>,
++    val checksumUrl: String? = null,
++    val certificateUrl: String? = null,
++    val apkSize: Long? = null,
+ ) {
+     val content =
+         "# ${version}\n" +
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomeViewModel.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomeViewModel.kt
+index d02ba9073c7598d55f4a7e95e94217708ec95abc..b13d93e1c953ce44dbf1abbb15fe1dfb12a770ba 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomeViewModel.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomeViewModel.kt
+@@ -3,6 +3,7 @@ package com.github.damontecres.wholphin.ui.main
+ import android.content.Context
+ import androidx.lifecycle.ViewModel
+ import androidx.lifecycle.viewModelScope
++import com.github.damontecres.wholphin.dragon.DragonDiagnostics
+ import com.github.damontecres.wholphin.data.ServerRepository
+ import com.github.damontecres.wholphin.data.model.BaseItem
+ import com.github.damontecres.wholphin.data.model.HomeRowConfig
+@@ -144,6 +145,7 @@ class HomeViewModel
+             userDto: ServerUserConfig,
+             settings: HomePageResolvedSettings,
+         ) {
++            val diagStart = DragonDiagnostics.begin()
+             Timber.i("Starting loadHomeRows")
+             try {
+                 val preferences = userPreferencesService.getCurrent()
+@@ -268,10 +270,12 @@ class HomeViewModel
+                         )
+                     }
+                 }
++                DragonDiagnostics.finish(DragonDiagnostics.Stage.HOME, diagStart)
+                 Timber.d("Home page load complete")
+             } catch (ex: CancellationException) {
+                 throw ex
+             } catch (ex: Exception) {
++                DragonDiagnostics.finish(DragonDiagnostics.Stage.HOME, diagStart, false)
+                 Timber.e(ex, "Exception during home page loading")
+                 if (state.value.loadingState == LoadingState.Success) {
+                     showToast(context, "Error refreshing home: ${ex.localizedMessage}")
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/preferences/PreferencesContent.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/preferences/PreferencesContent.kt
+index e30484a4cdfce4f6a95e1507ad93af5aa22477ee..3eca32082b5fda8c1ae4326cc91b8afb98c1e50f 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/ui/preferences/PreferencesContent.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/ui/preferences/PreferencesContent.kt
+@@ -41,12 +41,15 @@ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.text.style.TextAlign
+ import androidx.compose.ui.unit.dp
+ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
++import androidx.tv.material3.Button
+ import androidx.tv.material3.ListItem
+ import androidx.tv.material3.MaterialTheme
+ import androidx.tv.material3.Text
+ import androidx.tv.material3.surfaceColorAtElevation
+ import coil3.SingletonImageLoader
+ import coil3.imageLoader
++import com.github.damontecres.wholphin.BuildConfig
++import com.github.damontecres.wholphin.dragon.DragonDiagnostics
+ import com.github.damontecres.wholphin.R
+ import com.github.damontecres.wholphin.preferences.AppPreference
+ import com.github.damontecres.wholphin.preferences.AppPreferences
+@@ -115,6 +118,7 @@ fun PreferencesContent(
+     val currentUser by viewModel.currentUser.collectAsState()
+     var showPinFlow by remember { mutableStateOf(false) }
+     var showVersionDialog by remember { mutableStateOf(false) }
++    var showDiagnostics by remember { mutableStateOf(false) }
+     val players by viewModel.externalPlayers.collectAsState()
+     val serverSupported by viewModel.serverSupported.collectAsState()
+     val serverVersionMessage =
+@@ -144,11 +148,6 @@ fun PreferencesContent(
+ 
+     val updateState by updateVM.state.collectAsState()
+     val release = updateState.release
+-    LaunchedEffect(preferences.updateUrl, preferences.autoCheckForUpdates) {
+-        if (UpdateChecker.ACTIVE && preferences.autoCheckForUpdates) {
+-            updateVM.init()
+-        }
+-    }
+ 
+     val movementSounds = false
+     val installedVersion = updateVM.currentVersion
+@@ -349,38 +348,21 @@ fun PreferencesContent(
+                                     )
+                                 }
+ 
++                                AppPreference.DragonDiagnostic -> {
++                                    ClickPreference(
++                                        title = stringResource(R.string.dragon_diagnostics),
++                                        onClick = { showDiagnostics = true },
++                                        interactionSource = interactionSource,
++                                        modifier = focusModifier,
++                                    )
++                                }
++
+                                 AppPreference.Update -> {
+                                     ClickPreference(
+-                                        title =
+-                                            if (release != null && updateAvailable) {
+-                                                stringResource(R.string.install_update)
+-                                            } else if (!preferences.autoCheckForUpdates && release == null) {
+-                                                stringResource(R.string.check_for_updates)
+-                                            } else {
+-                                                stringResource(R.string.no_update_available)
+-                                            },
++                                        title = stringResource(R.string.check_for_updates),
+                                         onClick = {
+-                                            if (movementSounds) playOnClickSound(context)
+-                                            if (release != null && updateAvailable) {
+-                                                release?.let {
+-                                                    viewModel.navigationManager.navigateTo(
+-                                                        Destination.UpdateApp,
+-                                                    )
+-                                                }
+-                                            } else {
+-                                                updateVM.init()
+-                                            }
+-                                        },
+-                                        onLongClick = {
+-                                            if (movementSounds) playOnClickSound(context)
+                                             viewModel.navigationManager.navigateTo(Destination.UpdateApp)
+                                         },
+-                                        summary =
+-                                            if (updateAvailable) {
+-                                                release?.version?.toString()
+-                                            } else {
+-                                                null
+-                                            },
+                                         interactionSource = interactionSource,
+                                         modifier = focusModifier,
+                                     )
+@@ -761,6 +743,27 @@ fun PreferencesContent(
+             },
+         )
+     }
++    if (showDiagnostics) {
++        val samples by DragonDiagnostics.samples.collectAsState()
++        ScrollableDialog(onDismissRequest = { showDiagnostics = false }) {
++            item {
++                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
++                    Text(stringResource(R.string.dragon_diagnostics), style = MaterialTheme.typography.titleLarge)
++                    Text(stringResource(R.string.dragon_diag_version, BuildConfig.VERSION_NAME, android.os.Build.VERSION.SDK_INT))
++                    val runtime = Runtime.getRuntime()
++                    Text(stringResource(R.string.dragon_diag_memory, (runtime.totalMemory() - runtime.freeMemory()) / 1048576L, runtime.maxMemory() / 1048576L))
++                    for (stage in DragonDiagnostics.Stage.entries) {
++                        val sample = samples[stage]
++                        val value = if (sample == null) stringResource(R.string.dragon_diag_not_measured)
++                        else stringResource(if (sample.success) R.string.dragon_diag_ok else R.string.dragon_diag_error, sample.milliseconds)
++                        Text(stringResource(stage.title) + ": " + value)
++                    }
++                    Text(stringResource(R.string.dragon_diag_local))
++                    Button(onClick = { showDiagnostics = false }) { Text(stringResource(android.R.string.ok)) }
++                }
++            }
++        }
++    }
+     if (showVersionDialog) {
+         LaunchedEffect(Unit) {
+             viewModel.fetchReleaseNotes()
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/setup/InstallUpdatePage.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/setup/InstallUpdatePage.kt
+index a3bd52e43e8a409ced56a4ef262bebb4b36e7322..e571eb12d8c971e1fc972eb3ace0d1751eb0cb61 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/ui/setup/InstallUpdatePage.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/ui/setup/InstallUpdatePage.kt
+@@ -1,8 +1,5 @@
+ package com.github.damontecres.wholphin.ui.setup
+ 
+-import android.Manifest
+-import androidx.activity.compose.rememberLauncherForActivityResult
+-import androidx.activity.result.contract.ActivityResultContracts
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.focusable
+ import androidx.compose.foundation.gestures.scrollBy
+@@ -115,6 +112,7 @@ class UpdateViewModel
+         private var downloadJob: Job? = null
+ 
+         fun installRelease(release: Release) {
++            if (downloadJob?.isActive == true) return
+             downloadJob =
+                 viewModelScope.launchIO {
+                     try {
+@@ -169,17 +167,6 @@ fun InstallUpdatePage(
+     OneTimeLaunchedEffect { viewModel.init() }
+ 
+     val state by viewModel.state.collectAsState()
+-    var permissions by remember { mutableStateOf(viewModel.updater.hasPermissions()) }
+-    val launcher =
+-        rememberLauncherForActivityResult(
+-            ActivityResultContracts.RequestPermission(),
+-        ) { isGranted: Boolean ->
+-            if (isGranted) {
+-                permissions = true
+-            } else {
+-                // TODO
+-            }
+-        }
+     when (val st = state.loading) {
+         is LoadingState.Error -> {
+             ErrorMessage(st, modifier)
+@@ -197,13 +184,7 @@ fun InstallUpdatePage(
+                 InstallUpdatePageContent(
+                     currentVersion = viewModel.currentVersion,
+                     release = release,
+-                    onInstallRelease = {
+-                        if (!permissions) {
+-                            launcher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+-                        } else {
+-                            viewModel.installRelease(release)
+-                        }
+-                    },
++                    onInstallRelease = { viewModel.installRelease(release) },
+                     onCancel = {
+                         viewModel.navigationManager.goBack()
+                     },
+@@ -211,7 +192,7 @@ fun InstallUpdatePage(
+                 )
+             } else {
+                 Text(
+-                    text = "No release found! Check the update URL.",
++                    text = stringResource(R.string.dragon_update_current),
+                 )
+             }
+             if (state.downloading) {
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserContent.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserContent.kt
 index cfe7089029ef24d46012a8d83feb21354ed189b4..e5a75b712bceff8d9fa6c8a1fb92a965fe1e6530 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserContent.kt
@@ -773,11 +1675,14 @@ index cfe7089029ef24d46012a8d83feb21354ed189b4..e5a75b712bceff8d9fa6c8a1fb92a965
                          color = MaterialTheme.colorScheme.onSurface,
                          textAlign = TextAlign.Center,
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserViewModel.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserViewModel.kt
-index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..7fff226c5c67bc8a0554f94e752b0962c4727a85 100644
+index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..652f043d87d84c32aca35a66ce5d716e6d05f0cc 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserViewModel.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserViewModel.kt
-@@ -5,6 +5,11 @@ import androidx.lifecycle.ViewModel
+@@ -3,8 +3,14 @@ package com.github.damontecres.wholphin.ui.setup
+ import android.content.Context
+ import androidx.lifecycle.ViewModel
  import androidx.lifecycle.viewModelScope
++import com.github.damontecres.wholphin.dragon.DragonDiagnostics
  import com.github.damontecres.wholphin.R
  import com.github.damontecres.wholphin.WholphinApplication
 +import com.github.damontecres.wholphin.data.CurrentUser
@@ -788,7 +1693,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..7fff226c5c67bc8a0554f94e752b0962
  import com.github.damontecres.wholphin.data.JellyfinServerDao
  import com.github.damontecres.wholphin.data.ServerRepository
  import com.github.damontecres.wholphin.data.model.JellyfinServer
-@@ -26,11 +31,15 @@ import kotlinx.coroutines.CancellationException
+@@ -26,11 +32,15 @@ import kotlinx.coroutines.CancellationException
  import kotlinx.coroutines.Deferred
  import kotlinx.coroutines.Job
  import kotlinx.coroutines.async
@@ -804,7 +1709,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..7fff226c5c67bc8a0554f94e752b0962
  import org.jellyfin.sdk.Jellyfin
  import org.jellyfin.sdk.api.client.HttpClientOptions
  import org.jellyfin.sdk.api.client.exception.InvalidStatusException
-@@ -56,6 +65,7 @@ class SwitchUserViewModel
+@@ -56,6 +66,7 @@ class SwitchUserViewModel
          val navigationManager: NavigationManager,
          val setupNavigationManager: SetupNavigationManager,
          val imageUrlService: ImageUrlService,
@@ -812,7 +1717,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..7fff226c5c67bc8a0554f94e752b0962
          @Assisted val server: JellyfinServer,
      ) : ViewModel() {
          @AssistedFactory
-@@ -67,6 +77,138 @@ class SwitchUserViewModel
+@@ -67,6 +78,150 @@ class SwitchUserViewModel
          val state: StateFlow<SwitchUserState> = _state
  
          private var quickConnectJob: Job? = null
@@ -823,9 +1728,18 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..7fff226c5c67bc8a0554f94e752b0962
 +
 +        private suspend fun loadBonfireProfiles(anchor: JellyfinUser) {
 +            val token = requireNotNull(anchor.accessToken)
-+            val profiles = bonfire.list(server.url, token)
-+            bonfireAnchor = anchor
-+            _state.update { it.copy(bonfireEnabled = true, bonfireProfiles = profiles, bonfireBusy = false, bonfireError = null) }
++            val diagStart = DragonDiagnostics.begin()
++            try {
++                val profiles = bonfire.list(server.url, token)
++                bonfireAnchor = anchor
++                _state.update { it.copy(bonfireEnabled = true, bonfireProfiles = profiles, bonfireBusy = false, bonfireError = null) }
++                DragonDiagnostics.finish(DragonDiagnostics.Stage.PROFILES, diagStart)
++            } catch (ex: CancellationException) {
++                throw ex
++            } catch (ex: Exception) {
++                DragonDiagnostics.finish(DragonDiagnostics.Stage.PROFILES, diagStart, false)
++                throw ex
++            }
 +        }
 +
 +        // Initial login/Quick Connect must not grant access to media before the native picker.
@@ -851,6 +1765,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..7fff226c5c67bc8a0554f94e752b0962
 +            _state.update { it.copy(bonfireBusy = true, bonfireError = null) }
 +            viewModelScope.launchIO {
 +                switchMutex.withLock {
++                    val diagStart = DragonDiagnostics.begin()
 +                    var issued: String? = null
 +                    var committed = false
 +                    try {
@@ -896,11 +1811,13 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..7fff226c5c67bc8a0554f94e752b0962
 +                                Timber.w("Bonfire previous session logout failed")
 +                            }
 +                        }
++                        DragonDiagnostics.finish(DragonDiagnostics.Stage.SWITCH, diagStart)
 +                        navigationManager.reloadHome()
 +                        setupNavigationManager.navigateTo(SetupDestination.AppContent(current))
 +                    } catch (ex: CancellationException) {
 +                        throw ex
 +                    } catch (ex: Exception) {
++                        DragonDiagnostics.finish(DragonDiagnostics.Stage.SWITCH, diagStart, false)
 +                        serverRepository.lockForProfilePicker()
 +                        if (!committed) {
 +                            issued?.let { token ->
@@ -951,7 +1868,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..7fff226c5c67bc8a0554f94e752b0962
  
          fun clearSwitchUserState() {
              _state.update { it.copy(switchUserState = LoadingState.Pending) }
-@@ -77,15 +219,37 @@ class SwitchUserViewModel
+@@ -77,15 +232,37 @@ class SwitchUserViewModel
          }
  
          fun init() {
@@ -994,7 +1911,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..7fff226c5c67bc8a0554f94e752b0962
                      _state.update {
                          it.copy(
                              loading = LoadingState.Success,
-@@ -94,11 +258,15 @@ class SwitchUserViewModel
+@@ -94,11 +271,15 @@ class SwitchUserViewModel
                              serverVersionSupported = supported,
                          )
                      }
@@ -1011,7 +1928,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..7fff226c5c67bc8a0554f94e752b0962
                          )
                      }
                  }
-@@ -131,6 +299,9 @@ class SwitchUserViewModel
+@@ -131,6 +312,9 @@ class SwitchUserViewModel
          fun trySwitchUser(user: JellyfinUser): Deferred<SwitchUserResult> =
              viewModelScope.async(WholphinDispatchers.IO) {
                  try {
@@ -1021,7 +1938,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..7fff226c5c67bc8a0554f94e752b0962
                      val current = serverRepository.changeUser(server, user)
                      navigationManager.reloadHome()
                      setupNavigationManager.navigateTo(SetupDestination.AppContent(current))
-@@ -180,13 +351,15 @@ class SwitchUserViewModel
+@@ -180,13 +364,15 @@ class SwitchUserViewModel
                      )
                      val current =
                          serverRepository.changeUser(server.url, authenticationResult, existingUser)
@@ -1039,7 +1956,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..7fff226c5c67bc8a0554f94e752b0962
                      }
                  }
              }
-@@ -226,7 +399,7 @@ class SwitchUserViewModel
+@@ -226,7 +412,7 @@ class SwitchUserViewModel
                                  authenticationResult,
                                  existingUser,
                              )
@@ -1048,7 +1965,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..7fff226c5c67bc8a0554f94e752b0962
                      } catch (_: CancellationException) {
                          // no-op, user may have canceled
                      } catch (ex: Exception) {
-@@ -239,7 +412,11 @@ class SwitchUserViewModel
+@@ -239,7 +425,11 @@ class SwitchUserViewModel
                                  )
                              }
                          }
@@ -1061,7 +1978,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..7fff226c5c67bc8a0554f94e752b0962
                      }
                  }
          }
-@@ -271,7 +448,7 @@ class SwitchUserViewModel
+@@ -271,7 +461,7 @@ class SwitchUserViewModel
                          .orEmpty()
                          .map {
                              JellyfinUserAndImage(
@@ -1070,7 +1987,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..7fff226c5c67bc8a0554f94e752b0962
                                  imageUrl = api.imageApi.getUserImageUrl(it.id),
                                  known = true,
                              )
-@@ -340,6 +517,10 @@ data class SwitchUserState(
+@@ -340,6 +530,10 @@ data class SwitchUserState(
      val quickConnectEnabled: Boolean = false,
      val quickConnectStatus: QuickConnectResult? = null,
      val users: List<JellyfinUserAndImage> = emptyList(),
@@ -1174,10 +2091,10 @@ index 0000000000000000000000000000000000000000..1d6646391fae78898ba83a19ea7c56e8
 +</vector>
 diff --git a/app/src/main/res/values-fr/dragon_strings.xml b/app/src/main/res/values-fr/dragon_strings.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..983dcf2eaeb76f736cb1b64aa75c79d0870174f3
+index 0000000000000000000000000000000000000000..7e2cce1e77433a48cdff8c7c5a043e0ee3a089e5
 --- /dev/null
 +++ b/app/src/main/res/values-fr/dragon_strings.xml
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,33 @@
 +<resources>
 +    <string name="dragon_who_watches">Qui regarde ?</string>
 +    <string name="dragon_other_account">Changer de compte</string>
@@ -1193,6 +2110,23 @@ index 0000000000000000000000000000000000000000..983dcf2eaeb76f736cb1b64aa75c79d0
 +    <string name="dragon_login_to">Connectez-vous à %1$s</string>
 +    <string name="dragon_login_error">Échec de la connexion</string>
 +    <string name="dragon_bonfire_response_error">Bonfire a renvoyé une réponse inattendue. Vérifiez la version du plugin.</string>
++    <string name="dragon_update_available">Mise à jour Dragon TV disponible : %1$s</string>
++    <string name="dragon_update_current">Dragon TV est à jour. Aucune nouvelle version DEV signée.</string>
++    <string name="dragon_update_permission">Autorisez Dragon TV à installer des applications, puis revenez et relancez la mise à jour.</string>
++    <string name="dragon_update_invalid">Le fichier de mise à jour a échoué aux vérifications.</string>
++    <string name="dragon_update_signature">La signature ne correspond pas à cette installation. Une réinstallation unique est nécessaire.</string>
++    <string name="dragon_diagnostics">Diagnostic</string>
++    <string name="dragon_diag_startup">Initialisation</string>
++    <string name="dragon_diag_profiles">Chargement des profils</string>
++    <string name="dragon_diag_switch">Changement de profil</string>
++    <string name="dragon_diag_home">Sections de l’accueil</string>
++    <string name="dragon_diag_update">Recherche de mise à jour</string>
++    <string name="dragon_diag_version">Version : %1$s · Android API %2$d</string>
++    <string name="dragon_diag_memory">Mémoire de l’application : %1$d / %2$d Mio</string>
++    <string name="dragon_diag_not_measured">Non mesuré</string>
++    <string name="dragon_diag_ok">%1$d ms · OK</string>
++    <string name="dragon_diag_error">%1$d ms · Échec</string>
++    <string name="dragon_diag_local">Mesures de la session en cours. Aucune donnée envoyée.</string>
 +</resources>
 diff --git a/app/src/main/res/values-fr/strings.xml b/app/src/main/res/values-fr/strings.xml
 index d3e770842454614abf98253d717cd0a0ac94f10d..78b6950dbba934f3b535d1a8811e0b5604cc82f2 100644
@@ -1220,10 +2154,10 @@ index d3e770842454614abf98253d717cd0a0ac94f10d..78b6950dbba934f3b535d1a8811e0b56
      <string name="discover_movies">Parcourir les films</string>
 diff --git a/app/src/main/res/values/dragon_strings.xml b/app/src/main/res/values/dragon_strings.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..0618446215cce486159327bad9c41d3bfabc3297
+index 0000000000000000000000000000000000000000..bb9d027a8456178ea7db3300697a0da2b401d16d
 --- /dev/null
 +++ b/app/src/main/res/values/dragon_strings.xml
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,33 @@
 +<resources>
 +    <string name="dragon_who_watches">Who is watching?</string>
 +    <string name="dragon_other_account">Use another account</string>
@@ -1239,6 +2173,23 @@ index 0000000000000000000000000000000000000000..0618446215cce486159327bad9c41d3b
 +    <string name="dragon_login_to">Sign in to %1$s</string>
 +    <string name="dragon_login_error">Sign-in failed</string>
 +    <string name="dragon_bonfire_response_error">Bonfire returned an unexpected response. Check your plugin version.</string>
++    <string name="dragon_update_available">Dragon TV update available: %1$s</string>
++    <string name="dragon_update_current">Dragon TV is up to date. No newer signed DEV release.</string>
++    <string name="dragon_update_permission">Allow Dragon TV to install apps, then return and retry the update.</string>
++    <string name="dragon_update_invalid">The update file failed verification.</string>
++    <string name="dragon_update_signature">The signature does not match this installation. A one-time reinstall is required.</string>
++    <string name="dragon_diagnostics">Diagnostics</string>
++    <string name="dragon_diag_startup">Initialization</string>
++    <string name="dragon_diag_profiles">Profile loading</string>
++    <string name="dragon_diag_switch">Profile switch</string>
++    <string name="dragon_diag_home">Home rows</string>
++    <string name="dragon_diag_update">Update check</string>
++    <string name="dragon_diag_version">Version: %1$s · Android API %2$d</string>
++    <string name="dragon_diag_memory">App memory: %1$d / %2$d MiB</string>
++    <string name="dragon_diag_not_measured">Not measured</string>
++    <string name="dragon_diag_ok">%1$d ms · OK</string>
++    <string name="dragon_diag_error">%1$d ms · Failed</string>
++    <string name="dragon_diag_local">Current session measurements. No data is sent.</string>
 +</resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
 index cf49b425259b76cb9ab260c2bcf2f780ca006d4f..b23ecafc84948036cec02ce96ce6156da3cfb921 100644
@@ -1273,6 +2224,16 @@ index cf49b425259b76cb9ab260c2bcf2f780ca006d4f..b23ecafc84948036cec02ce96ce6156d
      <string name="remove_continue_watching">Remove from continue watching</string>
      <string name="remove_next_up">Remove series from next up</string>
      <string name="view_removed_next_up">View series removed from next up</string>
+diff --git a/app/src/main/res/xml/provider_paths.xml b/app/src/main/res/xml/provider_paths.xml
+index 01f924c116d0021446b91251cc2f879669105df3..bcd51414cd6aa15882c75da14e976496cdb00183 100644
+--- a/app/src/main/res/xml/provider_paths.xml
++++ b/app/src/main/res/xml/provider_paths.xml
+@@ -1,4 +1,5 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <paths>
+     <external-path name="external_files" path="Download"/>
++    <cache-path name="dragon_updates" path="dragon-updates/" />
+ </paths>
 diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/BonfireContractTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/BonfireContractTest.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..8c6dc5130b2662c59e00ef8a6c52ac6c5473e613
@@ -1545,7 +2506,7 @@ index 0000000000000000000000000000000000000000..976b9bbe437961ccb9b5386568a49f16
 +}
 diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonRegressionTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonRegressionTest.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..454613c84ba9e92d5706254c7245f07a810b502e
+index 0000000000000000000000000000000000000000..5a83c9795ae56259c4ededc4561338d8a64927fa
 --- /dev/null
 +++ b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonRegressionTest.kt
 @@ -0,0 +1,77 @@
@@ -1574,11 +2535,11 @@ index 0000000000000000000000000000000000000000..454613c84ba9e92d5706254c7245f07a
 +    fun installedAlphaVersionCanBeParsedForSettingsAndUpgrade() {
 +        assertFalse("DEV APK must use non-debug runtime settings", BuildConfig.DEBUG)
 +        assertEquals("v0.1.0-alpha02", Version.fromString("0.1.0-alpha02").toString())
-+        assertEquals("v0.1.0-alpha03", Version.fromString(BuildConfig.VERSION_NAME).toString())
++        assertEquals("v0.1.1-alpha01", Version.fromString(BuildConfig.VERSION_NAME).toString())
 +        val old = Version.fromString("0.1.0-alpha02")
 +        val next = Version.fromString(BuildConfig.VERSION_NAME)
 +        assertTrue(next.isGreaterThan(old))
-+        assertTrue(Version.fromString("0.1.0").isGreaterThan(next))
++        assertTrue(Version.fromString("0.1.1").isGreaterThan(next))
 +        assertTrue(Version.fromString("v1.1.2-15-gabcdef").isGreaterThan(Version.fromString("1.1.2")))
 +        assertEquals("v1.1.2-15-gabcdef", Version.fromString("v1.1.2-15-gabcdef").toString())
 +        assertNull(Version.tryFromString("0.1.0-alphaINVALID"))
@@ -1596,7 +2557,7 @@ index 0000000000000000000000000000000000000000..454613c84ba9e92d5706254c7245f07a
 +        every { context.packageManager } returns pm
 +        val updater = UpdateChecker(context, OkHttpClient())
 +        val updateViewModel = UpdateViewModel(mockk(), updater, mockk())
-+        assertEquals("v0.1.0-alpha03", updateViewModel.currentVersion.toString())
++        assertEquals("v0.1.1-alpha01", updateViewModel.currentVersion.toString())
 +        val upgrade = AppUpgradeHandler(context, mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), mockk())
 +        assertEquals(updateViewModel.currentVersion, upgrade.currentVersion)
 +    }
@@ -1624,5 +2585,94 @@ index 0000000000000000000000000000000000000000..454613c84ba9e92d5706254c7245f07a
 +            "/plugins/profiles/image/00000000-0000-0000-0000-000000000001").forEach {
 +            assertEquals(listOf(fallback), bonfireAvatarUrls(server, profile(it)))
 +        }
++    }
++}
+diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonUpdateTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonUpdateTest.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..28c3949693c10e068f901639cdf45930c76176b6
+--- /dev/null
++++ b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonUpdateTest.kt
+@@ -0,0 +1,83 @@
++package com.github.damontecres.wholphin.dragon
++
++import com.github.damontecres.wholphin.services.DragonReleaseCatalog as Catalog
++import com.github.damontecres.wholphin.util.Version
++import kotlinx.serialization.json.*
++import org.junit.Assert.*
++import org.junit.Test
++
++class DragonUpdateTest {
++    private val current = Version.fromString("0.1.1-alpha01")
++    private val next = Version.fromString("0.1.1-alpha02")
++    private val cert = "ab".repeat(32)
++    private val hash = "cd".repeat(32)
++
++    private fun release(
++        tag: String = next.toString(),
++        draft: Boolean = false,
++        prerelease: Boolean = true,
++        names: List<String> = listOf(Catalog.APK, Catalog.CHECKSUM, Catalog.CERTIFICATE),
++        size: Long = 123456,
++        foreign: Boolean = false,
++    ) = buildJsonObject {
++        put("tag_name", tag)
++        put("name", "Not a version: Dragon TV DEV")
++        put("draft", draft)
++        put("prerelease", prerelease)
++        put("assets", buildJsonArray {
++            for (name in names) add(buildJsonObject {
++                put("name", name)
++                put("size", if (name == Catalog.APK) size else 100)
++                put("browser_download_url", (if (foreign) "https://example.com/" else Catalog.ASSETS) + tag + "/" + name)
++            })
++        })
++    }
++
++    private fun offered(vararg releases: JsonObject) = Catalog.latest(JsonArray(releases.toList()), current)
++
++    @Test fun highestNewerSignedPrereleaseUsesTagNotTitle() {
++        val selected = offered(release(), release("v0.1.2-alpha01"), release("v0.1.1-alpha01"))
++        assertEquals(Version.fromString("v0.1.2-alpha01"), selected?.version)
++        assertEquals(Catalog.url(selected!!.version, Catalog.APK), selected.downloadUrl)
++    }
++
++    @Test fun rejectsDraftStableForeignIncompleteDuplicateAndOversizeAssets() {
++        val required = listOf(Catalog.APK, Catalog.CHECKSUM, Catalog.CERTIFICATE)
++        val invalid = listOf(
++            release(draft = true), release(prerelease = false), release(tag = "v0.1.2"),
++            release(tag = "0.1.1-alpha02"), release(tag = "invalid"), release(foreign = true),
++            release(names = required.dropLast(1)), release(names = required + Catalog.APK),
++            release(size = 0), release(size = Catalog.MAX_APK + 1), release(tag = current.toString()),
++            release(tag = "v0.1.0-alpha03"),
++        )
++        invalid.forEach { assertNull("Incorrect offer: $it", offered(it)) }
++    }
++
++    @Test fun validatesExactChecksumAndCertificateFormat() {
++        assertEquals(hash, Catalog.checksum("${hash.uppercase()}  DragonTV-DEV.apk\n"))
++        assertEquals(hash, Catalog.checksum("$hash *DragonTV-DEV.apk"))
++        assertNull(Catalog.checksum("$hash  another.apk"))
++        assertNull(Catalog.checksum("$hash  DragonTV-DEV.apk\n$hash  DragonTV-DEV.apk"))
++        assertNull(Catalog.checksum("abcd  DragonTV-DEV.apk"))
++        assertEquals(cert, Catalog.fingerprint(cert.uppercase() + "\n"))
++        assertNull(Catalog.fingerprint("SHA256:$cert"))
++        assertEquals("00ff80", Catalog.hex(byteArrayOf(0, -1, -128)))
++    }
++
++    @Test fun validatesPackageIdentityVersionAndSignerBeforeInstallation() {
++        val pkg = "fr.dragon.tv.debug"
++        fun accepted(code: Long = 5, name: String = pkg, version: String? = "0.1.1-alpha02",
++            installed: Set<String> = setOf(cert), archive: Set<String> = setOf(cert), published: String = cert) =
++            Catalog.acceptsPackage(4, code, pkg, name, next, version, installed, archive, published)
++        assertTrue(accepted())
++        assertFalse(accepted(code = 4))
++        assertFalse(accepted(code = 3))
++        assertFalse(accepted(name = "fr.dragon.tv"))
++        assertFalse(accepted(version = "0.1.0-alpha03"))
++        assertFalse(accepted(version = null))
++        assertFalse(accepted(archive = setOf(hash)))
++        assertFalse(accepted(archive = setOf(cert, hash)))
++        assertFalse(accepted(installed = emptySet()))
++        assertFalse(accepted(published = hash))
 +    }
 +}

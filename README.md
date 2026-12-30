@@ -1,8 +1,20 @@
-# Dragon TV 0.1.0-alpha03
+# Dragon TV 0.1.1-alpha01
 
-**Statut : version de développement.** L'alpha02 a été validée sur une TV avec Bonfire 2.1.4.0, mais a révélé des lenteurs, un crash des paramètres et des avatars manquants. L'alpha03 traite ces régressions ; son APK est publié uniquement après réussite des tests et de la compilation.
+**Statut : version de développement.** L'alpha03 (0.1.0) a été validée sur une TV par le testeur. Le lot 0.1.1 fiabilise les installations et prépare la validation des performances, sans modifier la navigation ou les sections d'accueil.
 
 Application Android TV / Google TV dérivée de Wholphin. Base : [Wholphin v1.1.2](https://github.com/damontecres/Wholphin/tree/v1.1.2), commit `c530f5c5f6092880fb21ab29b4f300a74aa66b3b`. Licence GPL-2.0 : voir LICENSE et le dépôt source amont. Les noms, crédits et licences amont sont conservés dans le code. L'application a un identifiant indépendant (`fr.dragon.tv.debug` en debug, `fr.dragon.tv` en release).
+
+## Nouveautés 0.1.1-alpha01
+
+- Signature permanente des APK DEV via une clé PKCS#12 privée générée sur le PC du propriétaire et placée uniquement dans les secrets GitHub Actions. La CI vérifie son certificat public avant publication. Sans cette clé, elle valide le code et compile mais ne distribue pas l'APK temporaire.
+- L'identifiant Android reste `fr.dragon.tv.debug`. Une dernière désinstallation de l'ancienne alpha03 est nécessaire si le certificat diffère ; ensuite, les mises à jour signées avec la même clé conservent les réglages.
+- Mise à jour intégrée depuis Paramètres > À propos > Rechercher des mises à jour. Canal DEV GitHub fixe, limité aux préversions Dragon TV signées. Contrôles de taille, empreinte SHA-256, certificat installé, identité du package et version croissante avant la confirmation Android. Aucune installation silencieuse. Autorisation d'installer des applications à accorder une seule fois.
+- Diagnostic local dans Paramètres > À propos > Diagnostic : version, mémoire utilisée, temps d'initialisation, chargement des profils, changement de profil, chargement de l'accueil et recherche de mise à jour. Mesures de la session en cours, sans données personnelles et sans télémétrie.
+- Tests automatiques de sélection de version et de rejet des mises à jour invalides. Aucun changement de HSS dans ce lot.
+
+## Configurer la signature définitive (une seule fois)
+
+Depuis le PC Windows du propriétaire, installer GitHub CLI et Java 21 (JDK). Exécuter le script [scripts/setup-signing.ps1](scripts/setup-signing.ps1) après lecture. La clé `%LOCALAPPDATA%\DragonTV\Signing\dragon-tv-dev.p12` et son mot de passe restent privés. Sauvegarder la clé et conserver le mot de passe séparément. Ne jamais les committer, ni les envoyer dans une conversation. Les secrets Actions sont `DRAGON_SIGNING_KEY` et `DRAGON_SIGNING_PASSWORD`, la variable publique est `DRAGON_SIGNING_CERT_SHA256`. Une fois configurés, lancer le workflow depuis Actions > Build Dragon TV alpha > Run workflow sur main.
 
 ## Nouveautés alpha03
 
@@ -27,7 +39,7 @@ Application Android TV / Google TV dérivée de Wholphin. Base : [Wholphin v1.1.
 - L'appel de changement contrôle l'identité renvoyée, puis le client Jellyfin se reconnecte avec le nouveau jeton. L'ancien jeton est retiré de la sélection locale, et la fermeture de l'ancienne session est tentée après enregistrement de la nouvelle. Une erreur de déconnexion distante n'est pas assimilée à un succès de déconnexion. Les anciens profils ne sont pas supprimés, ce qui conserve leurs préférences locales.
 - Sélection des profils avec avatars Bonfire (route d'image du serveur configuré) et repli sur l'initiale. Avatar personnalisé Dragon TV provisoire, palette violette et turquoise.
 - Interface native française/anglaise ajoutée à Wholphin. Lecteur et écrans existants conservés, sans intégration HSS à ce stade.
-- Désactivation de la mise à jour automatique depuis Wholphin, des deep links d'origine avant la sélection du profil et de la sauvegarde Android des données de l'application.
+- Désactivation de la mise à jour depuis le dépôt Wholphin, des deep links d'origine avant la sélection du profil et de la sauvegarde Android des données de l'application.
 
 ## Générer l'APK de test
 
@@ -38,11 +50,11 @@ Sur Linux, avec Git, Java 21 et SDK Android (consulter le catalogue `gradle/libs
 ```bash
 bash scripts/apply.sh
 cd wholphin
-./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --no-daemon
+./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --tests '*DragonUpdateTest' --no-daemon
 ./gradlew :app:assembleDefaultDebug --no-daemon
 ```
 
-Le workflow `.github/workflows/build.yml` reprend ces opérations sur un runner GitHub, avec la configuration Android de Wholphin. Le workflow **Build Dragon TV alpha** se déclenche sur les commits de `main` et peut également être relancé manuellement dans Actions. L'artefact zip contiendra les APK DEV optimisés, selon les architectures générées par Wholphin. Aucun secret serveur Jellyfin n'est nécessaire pour la compilation. Le job de publication crée une [préversion DEV GitHub](https://github.com/floxiby/DragonTV/releases) après succès de la compilation et des tests sur main. Télécharger uniquement `DragonTV-DEV.apk`. Les clés de signature debug peuvent différer entre runners : si Android refuse la mise à jour, désinstaller l'ancienne Dragon TV DEV avant de réinstaller (réglages locaux perdus, données Jellyfin conservées). Les bibliothèques de décodage natives optionnelles MPV/FFmpeg/AV1 demandent une étape supplémentaire ; ne pas supposer qu'elles sont incluses dans cet APK de base.
+Le workflow `.github/workflows/build.yml` reprend ces opérations sur un runner GitHub, avec la configuration Android de Wholphin. Le workflow **Build Dragon TV alpha** se déclenche sur les commits de `main` et peut également être relancé manuellement dans Actions. Le workflow dépose les rapports de validation et, si la signature définitive est configurée et vérifiée, l'APK universel DEV optimisé. Aucun secret serveur Jellyfin n'est nécessaire pour la compilation. Le job de publication crée une [préversion DEV GitHub](https://github.com/floxiby/DragonTV/releases) après succès de la compilation et des tests sur main. Télécharger uniquement `DragonTV-DEV.apk`. La première installation permanente peut exiger une dernière désinstallation de l'ancienne Dragon TV DEV (réglages locaux perdus, données Jellyfin conservées). Les mises à jour suivantes utiliseront le même certificat. Les bibliothèques de décodage natives optionnelles MPV/FFmpeg/AV1 demandent une étape supplémentaire ; ne pas supposer qu'elles sont incluses dans cet APK de base.
 
 ## Essais à réaliser avant toute utilisation courante
 
@@ -65,13 +77,14 @@ Le workflow `.github/workflows/build.yml` reprend ces opérations sur un runner 
 - Vérification des SHA des fichiers amont lus par rapport à l'arbre Git du tag.
 - Application du diff Git à une copie locale des fichiers source amont concernés ; vérification octet par octet du résultat.
 - Validation XML des ressources modifiées et contrôle syntaxique du script Bash.
-- Les CI alpha01 et alpha02 ont réussi ; l'alpha02 a été installée et utilisée sur une TV. Les tests HTTP de Bonfire ont réussi dans la branche QA alpha02. Pour l'alpha03, vérifications locales de l'application du correctif et des ressources XML ; tests et compilation via CI. La première validation TV de l'alpha03 reste à effectuer.
+- Les CI alpha01 et alpha02 ont réussi ; l'alpha02 a été installée et utilisée sur une TV. Les tests HTTP de Bonfire ont réussi dans la branche QA alpha02. Pour l'alpha03, vérifications locales de l'application du correctif et des ressources XML ; tests et compilation via CI. L'alpha03 a été validée sur la télévision du testeur. Les tests de la 0.1.1 sont lancés en CI ; la validation d'installation et de mise à jour réelle reste à effectuer.
 
 ## Roadmap validée
 
-- 0.1.0 : sélecteur Bonfire et expérience de base, lecture native, tests et stabilisation.
-- 0.2.0 : peau graphique et navigation Wholphin améliorées.
-- 0.3.0 : synchronisation Home Screen Sections et repli sur l'accueil Wholphin ; Studio Collections / Collection Shuffle.
+- 0.1.0 : sélecteur Bonfire et expérience de base, lecture native, tests et stabilisation. Validée (alpha03).
+- 0.1.1 : signature permanente, mise à jour intégrée et diagnostic local.
+- 0.2.0 : synchronisation Home Screen Sections et repli sur l'accueil natif ; Studio Collections / Collection Shuffle.
+- 0.3.0 : peau graphique et navigation améliorées.
 - 0.4.0 : Watch Control / Watch Finder.
 - 0.5.0 : Media Support.
 - 0.6.0 : optimisation, accessibilité et personnalisation.
