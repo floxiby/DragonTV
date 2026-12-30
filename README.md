@@ -77,7 +77,7 @@ Le workflow `.github/workflows/build.yml` reprend ces opérations sur un runner 
 - Vérification des SHA des fichiers amont lus par rapport à l'arbre Git du tag.
 - Application du diff Git à une copie locale des fichiers source amont concernés ; vérification octet par octet du résultat.
 - Validation XML des ressources modifiées et contrôle syntaxique du script Bash.
-- Les CI alpha01 et alpha02 ont réussi ; l'alpha02 a été installée et utilisée sur une TV. Les tests HTTP de Bonfire ont réussi dans la branche QA alpha02. Pour l'alpha03, vérifications locales de l'application du correctif et des ressources XML ; tests et compilation via CI. L'alpha03 a été validée sur la télévision du testeur. Les tests de la 0.1.1 sont lancés en CI ; la validation d'installation et de mise à jour réelle reste à effectuer.
+- Les CI alpha01 et alpha02 ont réussi ; l'alpha02 a été installée et utilisée sur une TV. Les tests HTTP de Bonfire ont réussi dans la branche QA alpha02. Pour l'alpha03, vérifications locales de l'application du correctif et des ressources XML ; tests et compilation via CI. L'alpha03 a été validée sur la télévision du testeur. Les [tests de régression et la compilation de la 0.1.1 ont réussi](https://github.com/floxiby/DragonTV/actions/runs/52856936330), avec vérification de l’APK optimisé. Ce premier essai n’a pas publié d’APK : la clé permanente restait à configurer. La validation d'installation et de mise à jour réelle reste à effectuer.
 
 ## Roadmap validée
 
