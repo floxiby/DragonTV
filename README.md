@@ -1,8 +1,17 @@
-# Dragon TV 0.1.0-alpha02
+# Dragon TV 0.1.0-alpha03
 
-**Statut : version de développement.** L'alpha01 a été compilée et installée sur une TV, révélant un problème de désérialisation Bonfire et de nom affiché. L'alpha02 corrige ces problèmes ; elle doit encore passer la CI et les essais sur le serveur réel.
+**Statut : version de développement.** L'alpha02 a été validée sur une TV avec Bonfire 2.1.4.0, mais a révélé des lenteurs, un crash des paramètres et des avatars manquants. L'alpha03 traite ces régressions ; son APK est publié uniquement après réussite des tests et de la compilation.
 
 Application Android TV / Google TV dérivée de Wholphin. Base : [Wholphin v1.1.2](https://github.com/damontecres/Wholphin/tree/v1.1.2), commit `c530f5c5f6092880fb21ab29b4f300a74aa66b3b`. Licence GPL-2.0 : voir LICENSE et le dépôt source amont. Les noms, crédits et licences amont sont conservés dans le code. L'application a un identifiant indépendant (`fr.dragon.tv.debug` en debug, `fr.dragon.tv` en release).
+
+## Nouveautés alpha03
+
+- Prise en charge des versions Dragon TV alpha par le parseur utilisé à l'ouverture des paramètres et au démarrage. Les anciennes migrations Wholphin ne sont plus rejouées sur les versions Dragon TV indépendantes.
+- APK DEV optimisé avec R8, ressources réduites, exécution non débogable. Identifiant Android inchangé (`fr.dragon.tv.debug`).
+- Chargement parallèle des requêtes indépendantes de démarrage. Évite une requête de métadonnées publiques redondante lors d'un changement Bonfire si les données serveur sont déjà connues. Les validations des PIN et de l'identité restent obligatoires.
+- Avatars : URL Bonfire (y compris GetAvatar HTTP(S)), miniature locale avec clé de cache, image Jellyfin de secours, puis initiale et couleur du profil. Chargeur d'images indépendant sans jeton Jellyfin.
+- Tests de régression de l'initialisation des paramètres, du parseur de versions et des avatars. Réutilisation des tests HTTP Bonfire de l'alpha02. Vérification du nom Android, du caractère non débogable, de la signature et de la présence du mapping R8 dans la CI.
+- Les gains de fluidité doivent être mesurés sur la TV : l'émulateur GitHub n'a pas démarré dans le délai de l'essai alpha02. Aucun changement de Home Screen Sections dans cette version.
 
 ## Nouveautés alpha02
 
@@ -29,11 +38,11 @@ Sur Linux, avec Git, Java 21 et SDK Android (consulter le catalogue `gradle/libs
 ```bash
 bash scripts/apply.sh
 cd wholphin
-./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --no-daemon
+./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --no-daemon
 ./gradlew :app:assembleDefaultDebug --no-daemon
 ```
 
-Le workflow `.github/workflows/build.yml` reprend ces opérations sur un runner GitHub, avec la configuration Android de Wholphin. Le workflow **Build Dragon TV alpha** se déclenche sur les commits de `main` et peut également être relancé manuellement dans Actions. L'artefact zip contiendra les APK debug, selon les architectures générées par Wholphin. Aucun secret serveur Jellyfin n'est nécessaire pour la compilation. Le job de publication crée une [préversion DEV GitHub](https://github.com/floxiby/DragonTV/releases) après succès de la compilation et des tests sur main. Télécharger uniquement `DragonTV-DEV.apk`. Les clés de signature debug peuvent différer entre runners : si Android refuse la mise à jour, désinstaller l'ancienne Dragon TV DEV avant de réinstaller (réglages locaux perdus, données Jellyfin conservées). Les bibliothèques de décodage natives optionnelles MPV/FFmpeg/AV1 demandent une étape supplémentaire ; ne pas supposer qu'elles sont incluses dans cet APK de base.
+Le workflow `.github/workflows/build.yml` reprend ces opérations sur un runner GitHub, avec la configuration Android de Wholphin. Le workflow **Build Dragon TV alpha** se déclenche sur les commits de `main` et peut également être relancé manuellement dans Actions. L'artefact zip contiendra les APK DEV optimisés, selon les architectures générées par Wholphin. Aucun secret serveur Jellyfin n'est nécessaire pour la compilation. Le job de publication crée une [préversion DEV GitHub](https://github.com/floxiby/DragonTV/releases) après succès de la compilation et des tests sur main. Télécharger uniquement `DragonTV-DEV.apk`. Les clés de signature debug peuvent différer entre runners : si Android refuse la mise à jour, désinstaller l'ancienne Dragon TV DEV avant de réinstaller (réglages locaux perdus, données Jellyfin conservées). Les bibliothèques de décodage natives optionnelles MPV/FFmpeg/AV1 demandent une étape supplémentaire ; ne pas supposer qu'elles sont incluses dans cet APK de base.
 
 ## Essais à réaliser avant toute utilisation courante
 
@@ -56,7 +65,7 @@ Le workflow `.github/workflows/build.yml` reprend ces opérations sur un runner 
 - Vérification des SHA des fichiers amont lus par rapport à l'arbre Git du tag.
 - Application du diff Git à une copie locale des fichiers source amont concernés ; vérification octet par octet du résultat.
 - Validation XML des ressources modifiées et contrôle syntaxique du script Bash.
-- La CI de l'alpha01 a réussi et produit des APK. Pour l'alpha02, vérification locale de l'application du correctif et des ressources XML ; nouveaux tests Kotlin à exécuter via CI (SDK Android et dépendances Gradle indisponibles localement). Le résultat du workflow et les tests sur TV restent à vérifier.
+- Les CI alpha01 et alpha02 ont réussi ; l'alpha02 a été installée et utilisée sur une TV. Les tests HTTP de Bonfire ont réussi dans la branche QA alpha02. Pour l'alpha03, vérifications locales de l'application du correctif et des ressources XML ; tests et compilation via CI. La première validation TV de l'alpha03 reste à effectuer.
 
 ## Roadmap validée
 

@@ -23,16 +23,42 @@ jobs:
         run: bash scripts/apply.sh wholphin
       - name: Install Android toolchain
         uses: ./wholphin/.github/actions/setup
-      - name: Test Bonfire contract
+      - name: Test Bonfire HTTP, version and avatar regressions
         working-directory: wholphin
-        run: ./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --no-daemon
-      - name: Build debug APK
+        run: ./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --no-daemon
+      - name: Build optimized DEV APK
         working-directory: wholphin
         run: ./gradlew :app:assembleDefaultDebug --no-daemon
+      - name: Verify packaged DEV app
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=wholphin/app/build/outputs/apk/default/debug/DragonTV-default-debug-0.1.0-alpha03-3.apk
+          aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          "$aapt" dump badging "$apk" > apk-badging.txt
+          grep -F "package: name='fr.dragon.tv.debug'" apk-badging.txt
+          grep -F "versionName='0.1.0-alpha03'" apk-badging.txt
+          grep -F "application-label:'Dragon TV (DEV)'" apk-badging.txt
+          grep -F "leanback-launchable-activity:" apk-badging.txt
+          if grep -F "application-debuggable" apk-badging.txt; then
+            echo "DEV APK must be non-debuggable" >&2
+            exit 1
+          fi
+          test -s wholphin/app/build/outputs/mapping/defaultDebug/mapping.txt
+          "${aapt%/aapt}/apksigner" verify --print-certs "$apk"
+      - name: Save regression evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: DragonTV-0.1.0-alpha03-validation
+          path: |
+            wholphin/app/build/test-results/testDefaultDebugUnitTest/
+            wholphin/app/build/outputs/mapping/defaultDebug/mapping.txt
+            apk-badging.txt
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: DragonTV-0.1.0-alpha02-apks
+          name: DragonTV-0.1.0-alpha03-apks
           path: wholphin/app/build/outputs/apk/default/debug/*.apk
           if-no-files-found: error
 
@@ -47,7 +73,7 @@ jobs:
       - name: Retrieve tested APKs
         uses: actions/download-artifact@v4
         with:
-          name: DragonTV-0.1.0-alpha02-apks
+          name: DragonTV-0.1.0-alpha03-apks
           path: apks
       - name: Publish universal APK as prerelease
         env:
@@ -56,8 +82,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag=v0.1.0-alpha02
-          mapfile -t apks < <(find apks -type f -name 'DragonTV-default-debug-0.1.0-alpha02-2.apk')
+          tag=v0.1.0-alpha03
+          mapfile -t apks < <(find apks -type f -name 'DragonTV-default-debug-0.1.0-alpha03-3.apk')
           if [[ ${#apks[@]} -ne 1 ]]; then
             echo "Expected exactly one universal APK" >&2
             exit 1
@@ -70,5 +96,5 @@ jobs:
           fi
           gh release create "$tag" DragonTV-DEV.apk DragonTV-DEV.apk.sha256 \
             --target "$GITHUB_SHA" --prerelease \
-            --title "Dragon TV 0.1.0-alpha02 (DEV)" \
-            --notes "Test Android TV / Google TV. Correctifs Bonfire 2.1.4 et nom Dragon TV. APK universel debug. Si Android refuse la mise à jour à cause de la signature, désinstaller uniquement Dragon TV DEV puis réinstaller. Non validé sur téléviseur réel."
+            --title "Dragon TV 0.1.0-alpha03 (DEV)" \
+            --notes "Test Android TV / Google TV. Correctifs crash des paramètres, versions alpha, avatars Bonfire/GetAvatar et démarrage. APK universel DEV optimisé, non débogable. Si Android refuse la mise à jour à cause de la signature, désinstaller uniquement Dragon TV DEV puis réinstaller. Non validé sur téléviseur réel."

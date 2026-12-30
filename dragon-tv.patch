@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index 8e8b259fa9d825454128dae3d811b95c43dd15e8..89a5da1501dea00dba8d02e8ad659081b00083ca 100644
+index 8e8b259fa9d825454128dae3d811b95c43dd15e8..a2e515771935f3e8b97a9ae733f6865b92d65eca 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -72,11 +72,11 @@ configure<ApplicationExtension> {
@@ -12,12 +12,31 @@ index 8e8b259fa9d825454128dae3d811b95c43dd15e8..89a5da1501dea00dba8d02e8ad659081
          targetSdk = libs.versions.targetSdk.getInt()
 -        versionCode = gitTags.trim().lines().size
 -        versionName = gitDescribe.trim().removePrefix("v").ifBlank { "0.0.0" }
-+        versionCode = 2
-+        versionName = "0.1.0-alpha02"
++        versionCode = 3
++        versionName = "0.1.0-alpha03"
          testInstrumentationRunner = "com.github.damontecres.wholphin.test.WholphinTestRunner"
  
          buildConfigField("long", "BUILD_TIME", System.currentTimeMillis().toString())
-@@ -147,7 +147,7 @@ configure<ApplicationExtension> {
+@@ -125,9 +125,15 @@ configure<ApplicationExtension> {
+         }
+ 
+         debug {
+-            isMinifyEnabled = false
+-            isShrinkResources = false
+-            isDebuggable = true
++            // DEV distribution with the same application ID, but release-grade execution.
++            isMinifyEnabled = true
++            isShrinkResources = true
++            isDebuggable = false
++            proguardFiles(
++                getDefaultProguardFile("proguard-android-optimize.txt"),
++                "proguard-rules.pro",
++            )
++            signingConfig = signingConfigs.getByName("debug")
+             applicationIdSuffix = ".debug"
+         }
+     }
+@@ -147,7 +153,7 @@ configure<ApplicationExtension> {
              dimension = "version"
              isDefault = true
              manifestPlaceholders += mapOf(featureLeanback to false)
@@ -26,7 +45,7 @@ index 8e8b259fa9d825454128dae3d811b95c43dd15e8..89a5da1501dea00dba8d02e8ad659081
              setFeatureFlag(featureDiscover, true)
          }
          create("appstore") {
-@@ -221,7 +221,7 @@ androidComponents {
+@@ -221,7 +227,7 @@ androidComponents {
                          .getFilter(FilterConfiguration.FilterType.ABI)
                          .let { if (it != null) "-${it.identifier}" else "" }
                  val outputFileName =
@@ -132,10 +151,10 @@ index c9eb61ebacb9953f5aee7aa37c4edf5373db01f0..49712cbdbc3057df0af5979a00d60049
      }
  
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/data/ServerRepository.kt b/app/src/main/java/com/github/damontecres/wholphin/data/ServerRepository.kt
-index 2c24c8f37d8aee0010b861ca5ea6199a7e1d72b5..5c0d372e2eae901273c6c8255fb3924fcc071a11 100644
+index 2c24c8f37d8aee0010b861ca5ea6199a7e1d72b5..67bc3065dfbd24afa61c40cc4db1dcacd81f1784 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/data/ServerRepository.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/data/ServerRepository.kt
-@@ -94,14 +94,23 @@ class ServerRepository
+@@ -94,16 +94,29 @@ class ServerRepository
          suspend fun changeUser(
              server: JellyfinServer,
              user: JellyfinUser,
@@ -158,9 +177,16 @@ index 2c24c8f37d8aee0010b861ca5ea6199a7e1d72b5..5c0d372e2eae901273c6c8255fb3924f
 +                    throw ex
 +                }
                  val updatedServer =
-                     try {
+-                    try {
++                    // The Bonfire switch already knows this server. Avoid repeating a public
++                    // metadata request on every switch; the new token's identity was checked above.
++                    if (expectedUserId != null && !server.name.isNullOrBlank() && !server.version.isNullOrBlank()) {
++                        server
++                    } else try {
                          val sysInfo by apiClient.systemApi.getPublicSystemInfo()
-@@ -294,6 +303,13 @@ class ServerRepository
+                         server.copy(name = sysInfo.serverName, version = sysInfo.version)
+                     } catch (ex: Exception) {
+@@ -294,6 +307,13 @@ class ServerRepository
              }
          }
  
@@ -176,10 +202,10 @@ index 2c24c8f37d8aee0010b861ca5ea6199a7e1d72b5..5c0d372e2eae901273c6c8255fb3924f
          }
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/BonfireApi.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/BonfireApi.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..94f703bc4ccc7402933b8ef7f5def75eb8f68459
+index 0000000000000000000000000000000000000000..8b39396e8fd5cac9af81a196fa6f6fbcaedfcbdd
 --- /dev/null
 +++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/BonfireApi.kt
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,212 @@
 +@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 +
 +package com.github.damontecres.wholphin.dragon
@@ -192,6 +218,7 @@ index 0000000000000000000000000000000000000000..94f703bc4ccc7402933b8ef7f5def75e
 +import kotlinx.serialization.json.Json
 +import kotlinx.serialization.json.JsonNames
 +import okhttp3.HttpUrl.Companion.toHttpUrl
++import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 +import okhttp3.MediaType.Companion.toMediaType
 +import okhttp3.OkHttpClient
 +import okhttp3.Request
@@ -253,6 +280,50 @@ index 0000000000000000000000000000000000000000..94f703bc4ccc7402933b8ef7f5def75e
 +            compact.substring(16, 20), compact.substring(20)).joinToString("-"),
 +    )
 +}
++
++/** Use the actual avatar advertised by Bonfire, followed by Jellyfin's anonymous user image.
++ * Relative plugin paths are resolved beneath the configured Jellyfin base URL. Absolute HTTP(S)
++ * URLs are allowed (Bonfire deliberately supports external avatars), but credentials are not.
++ * The UI must fetch these using an unauthenticated image loader, never the main Jellyfin client.
++ */
++internal fun bonfireAvatarUrls(server: String, profile: BonfireProfile): List<String> {
++    val base = server.trimEnd('/').toHttpUrlOrNull() ?: return emptyList()
++    if (base.username.isNotEmpty() || base.password.isNotEmpty()) return emptyList()
++    val root = base.newBuilder().query(null).fragment(null).build()
++    val relativeBase = root.toString().trimEnd('/') + "/"
++    val source = profile.profileImage?.trim().orEmpty()
++    val absolute = source.toHttpUrlOrNull()?.takeIf {
++        it.username.isEmpty() && it.password.isEmpty() &&
++            (source.startsWith("https://", true) || source.startsWith("http://", true))
++    }
++    val supplied = if (absolute != null) {
++        absolute.newBuilder().fragment(null).build().toString()
++    } else {
++        // Bonfire itself emits /plugins/profiles/image/{guid}?v={cache-buster}.
++        val route = source.removePrefix("/").substringBefore('?').substringBefore('#')
++        val match = Regex("plugins/profiles/image/([^/?#]+)", RegexOption.IGNORE_CASE).matchEntire(route)
++        val imageId = match?.groupValues?.get(1)?.let { runCatching { parseBonfireId(it) }.getOrNull() }
++        if (imageId == profile.id) {
++            val suppliedQuery = (relativeBase + source.removePrefix("/")).toHttpUrlOrNull()
++            root.newBuilder()
++                .addPathSegments("plugins/profiles/image/${profile.id}")
++                .apply { suppliedQuery?.queryParameter("v")?.let { addQueryParameter("v", it) } }
++                .addQueryParameter("size", "thumb")
++                .build().toString()
++        } else null
++    }
++    val jellyfin = root.newBuilder()
++        .addPathSegments("Users/${profile.id}/Images/Primary")
++        .addQueryParameter("maxWidth", "256")
++        .addQueryParameter("maxHeight", "256")
++        .build().toString()
++    return listOfNotNull(supplied, jellyfin).distinct()
++}
++
++/** A deliberately separate client, with no session interceptor, cookies or credentials. */
++internal fun bonfireAvatarHttpClient(): OkHttpClient = OkHttpClient.Builder()
++    .callTimeout(8, TimeUnit.SECONDS)
++    .build()
 +
 +/** Native Bonfire client. No redirect may receive an Authorization header or PIN. */
 +@Singleton
@@ -345,17 +416,14 @@ index 0000000000000000000000000000000000000000..94f703bc4ccc7402933b8ef7f5def75e
 +        }
 +    }
 +
-+    /** The anonymous image route is used only on the configured server. */
-+    fun avatar(server: String, profile: BonfireProfile): String? =
-+        if (profile.profileImage == null) null else server.trimEnd('/') +
-+            "/plugins/profiles/image/" + profile.id
++    fun avatarUrls(server: String, profile: BonfireProfile): List<String> = bonfireAvatarUrls(server, profile)
 +}
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/BonfireProfilePicker.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/BonfireProfilePicker.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..c937294afe7e6e45718c73ff22da51a7b46a53c8
+index 0000000000000000000000000000000000000000..a6f8cdd5b762871f4b53143c2d416bddb519a59d
 --- /dev/null
 +++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/BonfireProfilePicker.kt
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,193 @@
 +package com.github.damontecres.wholphin.dragon
 +
 +import androidx.compose.foundation.background
@@ -372,6 +440,7 @@ index 0000000000000000000000000000000000000000..c937294afe7e6e45718c73ff22da51a7
 +import androidx.compose.foundation.lazy.itemsIndexed
 +import androidx.compose.foundation.shape.CircleShape
 +import androidx.compose.runtime.Composable
++import androidx.compose.runtime.DisposableEffect
 +import androidx.compose.runtime.LaunchedEffect
 +import androidx.compose.runtime.getValue
 +import androidx.compose.runtime.mutableStateOf
@@ -384,13 +453,17 @@ index 0000000000000000000000000000000000000000..c937294afe7e6e45718c73ff22da51a7
 +import androidx.compose.ui.focus.focusRequester
 +import androidx.compose.ui.graphics.Color
 +import androidx.compose.ui.layout.ContentScale
++import androidx.compose.ui.platform.LocalContext
 +import androidx.compose.ui.res.stringResource
 +import androidx.compose.ui.text.style.TextOverflow
 +import androidx.compose.ui.unit.dp
 +import androidx.tv.material3.Button
 +import androidx.tv.material3.MaterialTheme
 +import androidx.tv.material3.Text
++import coil3.ImageLoader
 +import coil3.compose.AsyncImage
++import coil3.network.okhttp.OkHttpNetworkFetcherFactory
++import coil3.svg.SvgDecoder
 +import com.github.damontecres.wholphin.R
 +import com.github.damontecres.wholphin.ui.components.BasicDialog
 +import com.github.damontecres.wholphin.ui.tryRequestFocus
@@ -398,7 +471,7 @@ index 0000000000000000000000000000000000000000..c937294afe7e6e45718c73ff22da51a7
 +@Composable
 +fun BonfireProfilePicker(
 +    profiles: List<BonfireProfile>,
-+    avatarUrl: (BonfireProfile) -> String?,
++    avatarUrls: (BonfireProfile) -> List<String>,
 +    busy: Boolean,
 +    error: Int?,
 +    onSelect: (BonfireProfile, String?) -> Unit,
@@ -408,6 +481,21 @@ index 0000000000000000000000000000000000000000..c937294afe7e6e45718c73ff22da51a7
 +) {
 +    var selected by remember { mutableStateOf<BonfireProfile?>(null) }
 +    val first = remember { FocusRequester() }
++    val context = LocalContext.current.applicationContext
++    val avatarLoader = remember(context) {
++        // Never attach Jellyfin's active session token to an external GetAvatar URL.
++        val anonymousClient = bonfireAvatarHttpClient()
++        ImageLoader.Builder(context)
++            .diskCache(null)
++            .components {
++                add(OkHttpNetworkFetcherFactory(callFactory = { anonymousClient }))
++                add(SvgDecoder.Factory())
++            }
++            .build()
++    }
++    DisposableEffect(avatarLoader) {
++        onDispose { avatarLoader.shutdown() }
++    }
 +    Column(
 +        modifier = modifier,
 +        horizontalAlignment = Alignment.CenterHorizontally,
@@ -430,8 +518,14 @@ index 0000000000000000000000000000000000000000..c937294afe7e6e45718c73ff22da51a7
 +                        verticalArrangement = Arrangement.spacedBy(6.dp),
 +                        modifier = Modifier.width(104.dp).padding(vertical = 8.dp),
 +                    ) {
++                        val avatarColor = remember(profile.avatarColor) {
++                            runCatching { Color(android.graphics.Color.parseColor(profile.avatarColor ?: "#805487")) }
++                                .getOrDefault(Color(0xFF805487))
++                        }
++                        val urls = remember(profile, avatarUrls) { avatarUrls(profile) }
++                        var imageIndex by remember(urls) { mutableStateOf(0) }
 +                        Box(
-+                            modifier = Modifier.size(82.dp).clip(CircleShape).background(Color(0xFF805487)),
++                            modifier = Modifier.size(82.dp).clip(CircleShape).background(avatarColor),
 +                            contentAlignment = Alignment.Center,
 +                        ) {
 +                            Text(
@@ -439,12 +533,16 @@ index 0000000000000000000000000000000000000000..c937294afe7e6e45718c73ff22da51a7
 +                                style = MaterialTheme.typography.displaySmall,
 +                                color = Color.White,
 +                            )
-+                            avatarUrl(profile)?.let {
++                            urls.getOrNull(imageIndex)?.let { requestedUrl ->
 +                                AsyncImage(
-+                                    model = it,
++                                    model = requestedUrl,
++                                    imageLoader = avatarLoader,
 +                                    contentDescription = profile.profileName,
 +                                    modifier = Modifier.matchParentSize(),
 +                                    contentScale = ContentScale.Crop,
++                                    onError = {
++                                        if (urls.getOrNull(imageIndex) == requestedUrl) imageIndex++
++                                    },
 +                                )
 +                            }
 +                        }
@@ -519,8 +617,28 @@ index 0000000000000000000000000000000000000000..c937294afe7e6e45718c73ff22da51a7
 +        }
 +    }
 +}
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/services/AppUpgradeHandler.kt b/app/src/main/java/com/github/damontecres/wholphin/services/AppUpgradeHandler.kt
+index 17312378d3227faacc9f02ecc1fb7f7a9903d580..1c07f38ee7cfafeefbd4ae1bfb5b4368e6db53ab 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/services/AppUpgradeHandler.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/services/AppUpgradeHandler.kt
+@@ -110,11 +110,10 @@ class AppUpgradeHandler
+             }
+             try {
+                 copySubfont(true)
+-                upgradeApp(
+-                    Version.fromString(previousVersion ?: "0.0.0"),
+-                    Version.fromString(newVersion),
+-                    appPreferences,
+-                )
++                // Dragon TV is a separate application based on Wholphin 1.1.2.
++                // Its 0.x display versions do not represent old Wholphin database states.
++                // Replaying the legacy migrations would overwrite existing user preferences.
++                // Future Dragon-specific migrations must be keyed by versionCode.
+             } catch (ex: Exception) {
+                 Timber.e(ex, "Exception during app upgrade")
+             }
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserContent.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserContent.kt
-index cfe7089029ef24d46012a8d83feb21354ed189b4..bdba129e9a173394459395fb136b3023b0cb9ced 100644
+index cfe7089029ef24d46012a8d83feb21354ed189b4..e5a75b712bceff8d9fa6c8a1fb92a965fe1e6530 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserContent.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserContent.kt
 @@ -37,6 +37,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -606,7 +724,7 @@ index cfe7089029ef24d46012a8d83feb21354ed189b4..bdba129e9a173394459395fb136b3023
 +                    if (profiles != null) {
 +                        BonfireProfilePicker(
 +                            profiles = profiles,
-+                            avatarUrl = viewModel::bonfireAvatar,
++                            avatarUrls = viewModel::bonfireAvatarUrls,
 +                            busy = state.bonfireBusy,
 +                            error = state.bonfireError,
 +                            onSelect = viewModel::switchBonfireProfile,
@@ -655,7 +773,7 @@ index cfe7089029ef24d46012a8d83feb21354ed189b4..bdba129e9a173394459395fb136b3023
                          color = MaterialTheme.colorScheme.onSurface,
                          textAlign = TextAlign.Center,
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserViewModel.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserViewModel.kt
-index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..40088ef0cd9a112a14082819a9c9cb578d65139f 100644
+index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..7fff226c5c67bc8a0554f94e752b0962c4727a85 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserViewModel.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserViewModel.kt
 @@ -5,6 +5,11 @@ import androidx.lifecycle.ViewModel
@@ -670,7 +788,13 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..40088ef0cd9a112a14082819a9c9cb57
  import com.github.damontecres.wholphin.data.JellyfinServerDao
  import com.github.damontecres.wholphin.data.ServerRepository
  import com.github.damontecres.wholphin.data.model.JellyfinServer
-@@ -31,6 +36,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
+@@ -26,11 +31,15 @@ import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.Deferred
+ import kotlinx.coroutines.Job
+ import kotlinx.coroutines.async
++import kotlinx.coroutines.coroutineScope
+ import kotlinx.coroutines.delay
+ import kotlinx.coroutines.flow.MutableStateFlow
  import kotlinx.coroutines.flow.StateFlow
  import kotlinx.coroutines.flow.update
  import kotlinx.coroutines.withContext
@@ -680,7 +804,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..40088ef0cd9a112a14082819a9c9cb57
  import org.jellyfin.sdk.Jellyfin
  import org.jellyfin.sdk.api.client.HttpClientOptions
  import org.jellyfin.sdk.api.client.exception.InvalidStatusException
-@@ -56,6 +64,7 @@ class SwitchUserViewModel
+@@ -56,6 +65,7 @@ class SwitchUserViewModel
          val navigationManager: NavigationManager,
          val setupNavigationManager: SetupNavigationManager,
          val imageUrlService: ImageUrlService,
@@ -688,14 +812,14 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..40088ef0cd9a112a14082819a9c9cb57
          @Assisted val server: JellyfinServer,
      ) : ViewModel() {
          @AssistedFactory
-@@ -67,6 +76,138 @@ class SwitchUserViewModel
+@@ -67,6 +77,138 @@ class SwitchUserViewModel
          val state: StateFlow<SwitchUserState> = _state
  
          private var quickConnectJob: Job? = null
 +        private var bonfireAnchor: JellyfinUser? = null
 +        private val switchMutex = Mutex()
 +
-+        fun bonfireAvatar(profile: BonfireProfile): String? = bonfire.avatar(server.url, profile)
++        fun bonfireAvatarUrls(profile: BonfireProfile): List<String> = bonfire.avatarUrls(server.url, profile)
 +
 +        private suspend fun loadBonfireProfiles(anchor: JellyfinUser) {
 +            val token = requireNotNull(anchor.accessToken)
@@ -827,7 +951,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..40088ef0cd9a112a14082819a9c9cb57
  
          fun clearSwitchUserState() {
              _state.update { it.copy(switchUserState = LoadingState.Pending) }
-@@ -77,15 +218,31 @@ class SwitchUserViewModel
+@@ -77,15 +219,37 @@ class SwitchUserViewModel
          }
  
          fun init() {
@@ -840,29 +964,43 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..40088ef0cd9a112a14082819a9c9cb57
              viewModelScope.launchIO {
                  _state.update { SwitchUserState() }
                  try {
-+                    val enabled = bonfire.enabled(server.url)
-+                    _state.update { it.copy(bonfireEnabled = enabled) }
-                     val serverUsers = getUsers()
-                     val (serverVersion, supported) = checkServerVersion()
-+                    if (enabled) {
-+                        val stored = serverDao.getServer(server.id)?.users.orEmpty()
-+                        val anchor = stored.filter { !it.accessToken.isNullOrBlank() }
-+                            .maxByOrNull { it.lastUsed ?: ZonedDateTime.parse("2000-01-01T00:00:00Z") }
-+                        if (anchor != null) {
-+                            try {
-+                                val protected = anchor.copy(requireLogin = true, pin = null)
-+                                serverDao.addOrUpdateUser(protected)
-+                                loadBonfireProfiles(protected)
-+                            } catch (ex: BonfireException) {
-+                                if (ex.status != 401) throw ex
-+                                serverDao.addOrUpdateUser(anchor.copy(accessToken = null, requireLogin = true, pin = null))
+-                    val serverUsers = getUsers()
+-                    val (serverVersion, supported) = checkServerVersion()
++                    // Version discovery, public users and the authenticated profile list do
++                    // not depend on one another. Keep the PIN and identity checks unchanged.
++                    val (serverUsers, versionInfo) = coroutineScope {
++                        val version = async { checkServerVersion() }
++                        val enabled = bonfire.enabled(server.url)
++                        _state.update { it.copy(bonfireEnabled = enabled) }
++                        val users = async { getUsers() }
++                        if (enabled) {
++                            val stored = serverDao.getServer(server.id)?.users.orEmpty()
++                            val anchor = stored.filter { !it.accessToken.isNullOrBlank() }
++                                .maxByOrNull { it.lastUsed ?: ZonedDateTime.parse("2000-01-01T00:00:00Z") }
++                            if (anchor != null) {
++                                try {
++                                    val protected = anchor.copy(requireLogin = true, pin = null)
++                                    serverDao.addOrUpdateUser(protected)
++                                    loadBonfireProfiles(protected)
++                                } catch (ex: BonfireException) {
++                                    if (ex.status != 401) throw ex
++                                    serverDao.addOrUpdateUser(anchor.copy(accessToken = null, requireLogin = true, pin = null))
++                                }
 +                            }
 +                        }
++                        users.await() to version.await()
 +                    }
++                    val (serverVersion, supported) = versionInfo
                      _state.update {
                          it.copy(
                              loading = LoadingState.Success,
-@@ -98,7 +255,9 @@ class SwitchUserViewModel
+@@ -94,11 +258,15 @@ class SwitchUserViewModel
+                             serverVersionSupported = supported,
+                         )
+                     }
++                } catch (ex: CancellationException) {
++                    throw ex
+                 } catch (ex: Exception) {
                      Timber.e(ex, "Error fetching users for server $server")
                      _state.update {
                          it.copy(
@@ -873,7 +1011,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..40088ef0cd9a112a14082819a9c9cb57
                          )
                      }
                  }
-@@ -131,6 +290,9 @@ class SwitchUserViewModel
+@@ -131,6 +299,9 @@ class SwitchUserViewModel
          fun trySwitchUser(user: JellyfinUser): Deferred<SwitchUserResult> =
              viewModelScope.async(WholphinDispatchers.IO) {
                  try {
@@ -883,7 +1021,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..40088ef0cd9a112a14082819a9c9cb57
                      val current = serverRepository.changeUser(server, user)
                      navigationManager.reloadHome()
                      setupNavigationManager.navigateTo(SetupDestination.AppContent(current))
-@@ -180,13 +342,15 @@ class SwitchUserViewModel
+@@ -180,13 +351,15 @@ class SwitchUserViewModel
                      )
                      val current =
                          serverRepository.changeUser(server.url, authenticationResult, existingUser)
@@ -901,7 +1039,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..40088ef0cd9a112a14082819a9c9cb57
                      }
                  }
              }
-@@ -226,7 +390,7 @@ class SwitchUserViewModel
+@@ -226,7 +399,7 @@ class SwitchUserViewModel
                                  authenticationResult,
                                  existingUser,
                              )
@@ -910,7 +1048,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..40088ef0cd9a112a14082819a9c9cb57
                      } catch (_: CancellationException) {
                          // no-op, user may have canceled
                      } catch (ex: Exception) {
-@@ -239,7 +403,11 @@ class SwitchUserViewModel
+@@ -239,7 +412,11 @@ class SwitchUserViewModel
                                  )
                              }
                          }
@@ -923,7 +1061,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..40088ef0cd9a112a14082819a9c9cb57
                      }
                  }
          }
-@@ -271,7 +439,7 @@ class SwitchUserViewModel
+@@ -271,7 +448,7 @@ class SwitchUserViewModel
                          .orEmpty()
                          .map {
                              JellyfinUserAndImage(
@@ -932,7 +1070,7 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..40088ef0cd9a112a14082819a9c9cb57
                                  imageUrl = api.imageApi.getUserImageUrl(it.id),
                                  known = true,
                              )
-@@ -340,6 +508,10 @@ data class SwitchUserState(
+@@ -340,6 +517,10 @@ data class SwitchUserState(
      val quickConnectEnabled: Boolean = false,
      val quickConnectStatus: QuickConnectResult? = null,
      val users: List<JellyfinUserAndImage> = emptyList(),
@@ -943,6 +1081,75 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..40088ef0cd9a112a14082819a9c9cb57
      // LoadingState for while adding/switching users
      val switchUserState: LoadingState = LoadingState.Pending,
      val loginAttempts: Int = 0,
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/util/Version.kt b/app/src/main/java/com/github/damontecres/wholphin/util/Version.kt
+index d3248935a4e51e4ed74a20ba727f31658a5ef7ca..17f6741846cbec168cd1e60cbe1c39a7feebd108 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/util/Version.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/util/Version.kt
+@@ -3,7 +3,7 @@ package com.github.damontecres.wholphin.util
+ import kotlinx.serialization.Serializable
+ 
+ /**
+- * Represents a version in the format of `<major>.<minor>.<patch>-<numCommits>-g<gitSha>` as output by `git describe`
++ * Represents an upstream git-describe version or a Dragon TV alpha version.
+  */
+ @Serializable
+ data class Version(
+@@ -12,6 +12,7 @@ data class Version(
+     val patch: Int,
+     val numCommits: Int? = null,
+     val hash: String? = null,
++    val alphaNumber: Int? = null,
+ ) {
+     /**
+      * Is this version at least the given version
+@@ -67,17 +68,24 @@ data class Version(
+      */
+     fun isEqualOrBefore(version: Version): Boolean = !isGreaterThan(version)
+ 
+-    private fun compareNumCommits(version: Version): Int = (this.numCommits ?: 0) - (version.numCommits ?: 0)
++    private fun compareNumCommits(version: Version): Int = when {
++        alphaNumber != null && version.alphaNumber != null -> alphaNumber.compareTo(version.alphaNumber)
++        alphaNumber != null -> -1
++        version.alphaNumber != null -> 1
++        else -> (this.numCommits ?: 0).compareTo(version.numCommits ?: 0)
++    }
+ 
+     override fun toString(): String =
+-        if (numCommits != null && numCommits > 0 && hash != null) {
++        if (alphaNumber != null) {
++            "v$major.$minor.$patch-alpha${alphaNumber.toString().padStart(2, '0')}"
++        } else if (numCommits != null && numCommits > 0 && hash != null) {
+             "v$major.$minor.$patch-$numCommits-g$hash"
+         } else {
+             "v$major.$minor.$patch"
+         }
+ 
+     companion object {
+-        private val VERSION_REGEX = Regex("v?(\\d+)\\.(\\d+)\\.(\\d+)(-(\\d+)-g([a-zA-Z0-9]+))?")
++        private val VERSION_REGEX = Regex("v?(\\d+)\\.(\\d+)\\.(\\d+)(-(\\d+)-g([a-zA-Z0-9]+)|-alpha(\\d+))?")
+ 
+         /**
+          * Parse a version string throwing if it is invalid
+@@ -102,13 +110,14 @@ data class Version(
+             return if (m == null) {
+                 null
+             } else {
+-                val major = m.groups[1]!!.value.toInt()
+-                val minor = m.groups[2]!!.value.toInt()
+-                val patch = m.groups[3]!!.value.toInt()
++                val major = m.groups[1]!!.value.toIntOrNull() ?: return null
++                val minor = m.groups[2]!!.value.toIntOrNull() ?: return null
++                val patch = m.groups[3]!!.value.toIntOrNull() ?: return null
+                 // group 4 is the optional commit info
+-                val numCommits = m.groups[5]?.value?.toInt()
++                val numCommits = m.groups[5]?.value?.let { it.toIntOrNull() ?: return null }
+                 val hash = m.groups[6]?.value
+-                Version(major, minor, patch, numCommits, hash)
++                val alphaNumber = m.groups[7]?.value?.let { it.toIntOrNull() ?: return null }
++                Version(major, minor, patch, numCommits, hash, alphaNumber)
+             }
+         }
+     }
 diff --git a/app/src/main/res/drawable/dragon_tv_banner.xml b/app/src/main/res/drawable/dragon_tv_banner.xml
 new file mode 100644
 index 0000000000000000000000000000000000000000..a0a731218e050f62648dbc165c9e1465b6c770f5
@@ -1181,6 +1388,241 @@ index 0000000000000000000000000000000000000000..8c6dc5130b2662c59e00ef8a6c52ac6c
 +            val error = assertThrows(BonfireContractException::class.java) { BonfireApi.decodeSwitch(body, expected) }
 +            assertFalse(error.toString().contains("secret"))
 +            assertNull(error.cause)
++        }
++    }
++}
+diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/BonfireHttpTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/BonfireHttpTest.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..976b9bbe437961ccb9b5386568a49f1645803652
+--- /dev/null
++++ b/app/src/test/java/com/github/damontecres/wholphin/dragon/BonfireHttpTest.kt
+@@ -0,0 +1,146 @@
++package com.github.damontecres.wholphin.dragon
++
++import com.sun.net.httpserver.HttpServer
++import kotlinx.coroutines.runBlocking
++import kotlinx.serialization.json.jsonObject
++import kotlinx.serialization.json.jsonPrimitive
++import okhttp3.OkHttpClient
++import okhttp3.Request
++import org.jellyfin.sdk.model.ClientInfo
++import org.jellyfin.sdk.model.DeviceInfo
++import org.junit.Assert.*
++import org.junit.Test
++import java.net.InetSocketAddress
++import java.util.UUID
++import java.util.concurrent.CopyOnWriteArrayList
++
++/** Exercises the production client via real HTTP against fixtures derived from Bonfire v2.1.4.
++ * No Jellyfin server, personal credentials, or Android device required.
++ */
++class BonfireHttpTest {
++    private val masterId = "8e3cdfa5-79a8-4bb9-bd9a-0e96b7dc974a"
++    private val profileId = "76cdfa5a-79a8-4bb9-bd9a-0e96b7dc974b"
++    private val profiles = """[
++       {"ProfileUserId":"$masterId","ProfileName":"Master","RequiresPin":true,"HasPin":true,"IsMaster":true,"LockoutMinutes":5},
++       {"ProfileUserId":"${profileId.replace("-", "")}","ProfileName":"Family","RequiresPin":false,"HasPin":false,"ProfileImage":null,"AvatarInitial":"F","AvatarColor":"#805487","IsMaster":false}
++    ]"""
++    private data class Call(val method: String, val path: String, val query: String?, val auth: String?, val body: String)
++    private data class Reply(val status: Int = 200, val body: String = "{}")
++    private fun withServer(handler: (Call) -> Reply, block: suspend (BonfireApi, String, List<Call>) -> Unit) {
++        val calls = CopyOnWriteArrayList<Call>()
++        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
++        server.createContext("/") { exchange ->
++            val call = Call(
++                exchange.requestMethod, exchange.requestURI.path, exchange.requestURI.rawQuery,
++                exchange.requestHeaders.getFirst("Authorization"),
++                exchange.requestBody.bufferedReader().use { it.readText() },
++            )
++            calls.add(call)
++            val reply = handler(call)
++            val bytes = reply.body.toByteArray(Charsets.UTF_8)
++            exchange.responseHeaders.set("Content-Type", "application/json")
++            exchange.sendResponseHeaders(reply.status, bytes.size.toLong())
++            exchange.responseBody.use { it.write(bytes) }
++            exchange.close()
++        }
++        server.start()
++        val http = OkHttpClient()
++        try {
++            val api = BonfireApi(http, ClientInfo(name = "Dragon TV QA", version = "0.1.0-alpha03"), DeviceInfo(id = "qa-device", name = "QA TV"))
++            runBlocking { block(api, "http://127.0.0.1:${server.address.port}/jellyfin", calls) }
++        } finally {
++            server.stop(0)
++            http.connectionPool.evictAll()
++            http.dispatcher.executorService.shutdown()
++        }
++    }
++
++    @Test
++    fun fullSwitchSequenceUsingActualHttp() {
++        withServer({ call ->
++            when (call.path) {
++                "/jellyfin/plugins/profiles/info" -> Reply(body = """{"ApiVersion":2,"Disabled":false,"Features":{"ClientProfileList":true}}""")
++                "/jellyfin/plugins/profiles/list" -> Reply(body = profiles)
++                "/jellyfin/plugins/profiles/switch" -> Reply(body = """{"ActiveProfileToken":"new-qa-token","JellyfinUserId":"$masterId","LibraryArtwork":[]}""")
++                "/jellyfin/Sessions/Logout" -> Reply()
++                else -> Reply(404)
++            }
++        }) { api, url, calls ->
++            assertTrue(api.enabled(url))
++            val items = api.list(url, "old-qa-token")
++            assertEquals(2, items.size)
++            assertTrue(items[0].requiresPin)
++            assertFalse(items[1].requiresPin)
++            assertEquals(UUID.fromString(profileId), items[1].id)
++            val switched = api.switch(url, "old-qa-token", items[0].id, "1234")
++            assertEquals("new-qa-token", switched.activeProfileToken)
++            api.logout(url, "old-qa-token")
++            api.list(url, switched.activeProfileToken)
++            assertEquals(listOf("GET","GET","POST","POST","GET"), calls.map { it.method })
++            assertNull(calls[0].auth)
++            assertTrue(calls[1].auth!!.contains("old-qa-token"))
++            assertTrue(calls[2].auth!!.contains("qa-device"))
++            assertTrue(calls[2].auth!!.contains("Dragon"))
++            val body = BonfireApi.json.parseToJsonElement(calls[2].body).jsonObject
++            assertEquals(masterId, body.getValue("profileId").jsonPrimitive.content)
++            assertEquals("1234", body.getValue("pin").jsonPrimitive.content)
++            assertFalse(body["endPreviousSession"]?.jsonPrimitive?.content == "true")
++            assertTrue(calls[3].auth!!.contains("old-qa-token"))
++            assertTrue(calls[4].auth!!.contains("new-qa-token"))
++            assertTrue(calls.all { it.query == null })
++        }
++    }
++
++    @Test
++    fun wrongPinAndExpiredSessionAreNotSuccessfulSwitches() {
++        withServer({ call ->
++            if (call.path.endsWith("/switch")) Reply(400, """{"message":"Invalid PIN code."}""") else Reply(401)
++        }) { api, url, calls ->
++            val invalid = runCatching { api.switch(url, "qa-token", UUID.fromString(masterId), "0000") }.exceptionOrNull()
++            assertTrue(invalid is BonfireException)
++            assertEquals(400, (invalid as BonfireException).status)
++            val expired = runCatching { api.list(url, "qa-token") }.exceptionOrNull()
++            assertTrue(expired is BonfireException)
++            assertEquals(401, (expired as BonfireException).status)
++            assertEquals(2, calls.size)
++        }
++    }
++
++    @Test
++    fun noBonfireAndDisabledBonfireAreBothDetected() {
++        withServer({ Reply(404) }) { api, url, _ -> assertFalse(api.enabled(url)) }
++        withServer({ Reply(body = """{"ApiVersion":2,"Disabled":true}""") }) { api, url, _ -> assertFalse(api.enabled(url)) }
++    }
++
++    @Test
++    fun avatarRequestsDoNotCarryTheActiveSessionToken() {
++        withServer({ Reply() }) { _, url, calls ->
++            val client = bonfireAvatarHttpClient()
++            try {
++                client.newCall(Request.Builder().url("$url/avatar.png").build()).execute().use {
++                    assertTrue(it.isSuccessful)
++                }
++                assertNull(calls.single().auth)
++                assertNull(calls.single().query)
++            } finally {
++                client.connectionPool.evictAll()
++                client.dispatcher.executorService.shutdown()
++            }
++        }
++    }
++
++    @Test
++    fun invalidSwitchResponseAndMissingPinFlagFailClosed() {
++        withServer({ call ->
++            if (call.path.endsWith("/list"))
++                Reply(body = """[{"ProfileUserId":"$masterId","ProfileName":"Master"}]""")
++            else Reply(body = """{"ActiveProfileToken":"wrong-qa-token","JellyfinUserId":"$profileId"}""")
++        }) { api, url, _ ->
++            val listError = runCatching { api.list(url, "qa-token") }.exceptionOrNull()
++            assertTrue(listError is BonfireContractException)
++            val switchError = runCatching { api.switch(url, "qa-token", UUID.fromString(masterId), "1234") }.exceptionOrNull()
++            assertTrue(switchError is BonfireContractException)
++            assertFalse(switchError.toString().contains("wrong-qa-token"))
++        }
++    }
++}
+diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonRegressionTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonRegressionTest.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..454613c84ba9e92d5706254c7245f07a810b502e
+--- /dev/null
++++ b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonRegressionTest.kt
+@@ -0,0 +1,77 @@
++package com.github.damontecres.wholphin.dragon
++
++import android.content.Context
++import android.content.pm.PackageInfo
++import android.content.pm.PackageManager
++import com.github.damontecres.wholphin.BuildConfig
++import com.github.damontecres.wholphin.services.AppUpgradeHandler
++import com.github.damontecres.wholphin.services.UpdateChecker
++import com.github.damontecres.wholphin.ui.setup.UpdateViewModel
++import com.github.damontecres.wholphin.util.Version
++import io.mockk.every
++import io.mockk.mockk
++import okhttp3.OkHttpClient
++import org.junit.Assert.*
++import org.junit.Test
++
++class DragonRegressionTest {
++    private val id = "8e3cdfa5-79a8-4bb9-bd9a-0e96b7dc974a"
++    private val server = "https://jellyfin.example/jellyfin"
++    private fun profile(image: String?) = BonfireProfile(id, "Test", false, profileImage = image)
++
++    @Test
++    fun installedAlphaVersionCanBeParsedForSettingsAndUpgrade() {
++        assertFalse("DEV APK must use non-debug runtime settings", BuildConfig.DEBUG)
++        assertEquals("v0.1.0-alpha02", Version.fromString("0.1.0-alpha02").toString())
++        assertEquals("v0.1.0-alpha03", Version.fromString(BuildConfig.VERSION_NAME).toString())
++        val old = Version.fromString("0.1.0-alpha02")
++        val next = Version.fromString(BuildConfig.VERSION_NAME)
++        assertTrue(next.isGreaterThan(old))
++        assertTrue(Version.fromString("0.1.0").isGreaterThan(next))
++        assertTrue(Version.fromString("v1.1.2-15-gabcdef").isGreaterThan(Version.fromString("1.1.2")))
++        assertEquals("v1.1.2-15-gabcdef", Version.fromString("v1.1.2-15-gabcdef").toString())
++        assertNull(Version.tryFromString("0.1.0-alphaINVALID"))
++        assertNull(Version.tryFromString("999999999999999999.0.0"))
++    }
++
++    @Test
++    fun settingsViewModelAndUpgradeHandlerAcceptInstalledVersion() {
++        // The Settings composable creates UpdateViewModel before rendering any settings.
++        val info = mockk<PackageInfo>().apply { versionName = BuildConfig.VERSION_NAME }
++        val pm = mockk<PackageManager>()
++        every { pm.getPackageInfo(any<String>(), any<Int>()) } returns info
++        val context = mockk<Context>()
++        every { context.packageName } returns "fr.dragon.tv.debug"
++        every { context.packageManager } returns pm
++        val updater = UpdateChecker(context, OkHttpClient())
++        val updateViewModel = UpdateViewModel(mockk(), updater, mockk())
++        assertEquals("v0.1.0-alpha03", updateViewModel.currentVersion.toString())
++        val upgrade = AppUpgradeHandler(context, mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), mockk())
++        assertEquals(updateViewModel.currentVersion, upgrade.currentVersion)
++    }
++
++    @Test
++    fun preservesGetAvatarUrlAndFallsBackToJellyfin() {
++        val external = "https://avatars.example/getavatar/dragon.svg?v=42"
++        val urls = bonfireAvatarUrls(server, profile(external))
++        assertEquals(external, urls.first())
++        assertEquals("$server/Users/$id/Images/Primary?maxWidth=256&maxHeight=256", urls[1])
++    }
++
++    @Test
++    fun usesBonfireThumbnailWithCacheBusterAndBasePath() {
++        val urls = bonfireAvatarUrls(server + "/", profile("/plugins/profiles/image/$id?v=987654"))
++        assertEquals("$server/plugins/profiles/image/$id?v=987654&size=thumb", urls.first())
++        assertEquals(2, urls.size)
++    }
++
++    @Test
++    fun fallsBackWhenBonfireImageIsMissingOrInvalid() {
++        val fallback = "$server/Users/$id/Images/Primary?maxWidth=256&maxHeight=256"
++        listOf(null, "", "file:///private.txt", "//elsewhere.example/a.png",
++            "https://user:password@avatars.example/image.png", "/plugins/profiles/image/not-a-guid",
++            "/plugins/profiles/image/00000000-0000-0000-0000-000000000001").forEach {
++            assertEquals(listOf(fallback), bonfireAvatarUrls(server, profile(it)))
 +        }
 +    }
 +}
