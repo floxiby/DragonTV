@@ -61,14 +61,37 @@ jobs:
       - name: Install Android emulator toolchain
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
         with:
-          packages: "platform-tools emulator system-images;android-34;android-tv;x86_64"
+          packages: "platform-tools emulator"
       - name: Prepare Android TV emulator
         shell: bash
         run: |
           set -euo pipefail
           sudo chmod 666 /dev/kvm
           avdmanager="$(find "$ANDROID_HOME/cmdline-tools" -type f -name avdmanager | sort -V | tail -n 1)"
-          echo no | "$avdmanager" create avd --force --name DragonTVQA --package "system-images;android-34;android-tv;x86_64"
+          sdkmanager="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
+          "$sdkmanager" --list --channel=0 > sdk-packages.txt
+          TV_IMAGE="$(python3 - <<'PY'
+          import re
+          from pathlib import Path
+          listing = Path("sdk-packages.txt").read_text()
+          badging = Path("badging.txt").read_text()
+          native = re.search(r"^native-code:\s*(.+)$", badging, re.M)
+          abis = set(re.findall(r"'([^']+)'", native.group(1))) if native else {"x86_64", "x86"}
+          minimum = re.search(r"^sdkVersion:'(\d+)'", badging, re.M)
+          min_api = int(minimum.group(1)) if minimum else 23
+          candidates = []
+          for match in re.finditer(r"^\s*(system-images;android-(\d+);(android-tv|google-tv);(x86_64|x86))\s*\|", listing, re.M):
+              package, api, tag, abi = match.groups()
+              if abi in abis and int(api) >= min_api:
+                  candidates.append((abi == "x86_64", int(api), tag == "android-tv", package))
+          if not candidates:
+              raise SystemExit("No compatible Android TV or Google TV system image listed by the SDK.")
+          print(max(candidates)[-1])
+          PY
+          )"
+          echo "Selected TV image: $TV_IMAGE"
+          "$sdkmanager" --install "$TV_IMAGE"
+          echo no | "$avdmanager" create avd --force --name DragonTVQA --package "$TV_IMAGE"
       - name: Install and open the APK on Android TV
         shell: bash
         run: |
@@ -107,6 +130,7 @@ jobs:
           name: qa-tv-smoke-evidence
           path: |
             badging.txt
+            sdk-packages.txt
             emulator.log
             launch.txt
             activity.txt
