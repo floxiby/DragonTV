@@ -58,17 +58,22 @@ jobs:
           grep -F "versionName='0.1.0-alpha02'" badging.txt
           grep -F "application-label:'Dragon TV (DEV)'" badging.txt
           grep -F "leanback-launchable-activity:" badging.txt
+      - name: Install Android emulator toolchain
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          packages: "platform-tools emulator system-images;android-34;android-tv;x86_64"
       - name: Prepare Android TV emulator
         shell: bash
         run: |
           set -euo pipefail
           sudo chmod 666 /dev/kvm
-          sdkmanager --install "platform-tools" "emulator" "system-images;android-34;android-tv;x86_64"
-          echo no | avdmanager create avd --force --name DragonTVQA --package "system-images;android-34;android-tv;x86_64"
+          avdmanager="$(find "$ANDROID_HOME/cmdline-tools" -type f -name avdmanager | sort -V | tail -n 1)"
+          echo no | "$avdmanager" create avd --force --name DragonTVQA --package "system-images;android-34;android-tv;x86_64"
       - name: Install and open the APK on Android TV
         shell: bash
         run: |
           set -euo pipefail
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           emulator -avd DragonTVQA -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 > emulator.log 2>&1 &
           timeout 360 bash -c 'adb wait-for-device; until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 5; done'
           adb shell pm list features | grep 'android.software.leanback'
