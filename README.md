@@ -1,10 +1,19 @@
-# Dragon Stream 0.4.0-alpha01
+# Dragon Stream 0.6.0-alpha01
 
-**Statut : développement de la 0.4.0.** Dragon Stream 0.3.0-alpha01 a été testée et validée sur TV le 31 décembre 2026. La première étape de la 0.4.0 a réussi les 50 tests et la compilation sur [la CI](https://github.com/floxiby/DragonTV/actions/runs/52978220241). Watch Control et Watch Finder sont intégrés dans la branche dev/0.4.0 ; les nouveaux tests et la compilation complète doivent être validés avant publication signée.
+**Statut : développement de la 0.6.0.** La 0.3.0-alpha01 a été validée sur TV ; la [publication signée 0.4.0-alpha01](https://github.com/floxiby/DragonTV/actions/runs/52983907928) a réussi. Le lot 0.5.0 Media Support et tout nouveau raccordement à un plugin sont reportés à la finalisation des plugins serveur. La 0.6.0 cible exclusivement l'expérience native Android TV.
 
 Application Android TV / Google TV dérivée de Wholphin. Base : [Wholphin v1.1.2](https://github.com/damontecres/Wholphin/tree/v1.1.2), commit `c530f5c5f6092880fb21ab29b4f300a74aa66b3b`. Licence GPL-2.0 : voir LICENSE et le dépôt source amont. Les noms, crédits et licences amont sont conservés dans le code. L'application a un identifiant indépendant (`fr.dragon.tv.debug` en debug, `fr.dragon.tv` en release).
 
-## Nouveautés 0.4.0-alpha01 (développement en cours)
+## Nouveautés 0.6.0-alpha01
+
+- Accueil : HSS chargé sans attendre le calcul de l'accueil de secours. Les rangées HSS et natives apparaissent dès qu'elles sont prêtes, avec quatre requêtes de rangées simultanées maximum ; leur ordre initial reste stable. Les sections lentes ne bloquent plus toutes les autres. Repli natif conservé.
+- Robustesse : délais bornés sur les requêtes de l'accueil, annulation au changement de session, messages localisés et nouvelle tentative. Les rangées déjà disponibles restent accessibles pendant un rafraîchissement HSS ou une erreur globale.
+- Télécommande : focus initial sur une rangée disponible, puis conservation du focus lors de l'arrivée des autres rangées. Arrière-plan demandé après 180 ms de focus stable ; palette calculée sur une miniature, sans changer l'image visible.
+- Personnalisation : éditeur du menu existant par profil, réorganisation et épinglage des bibliothèques et des entrées admissibles, accès via Plus, bouton Tout épingler, application ou annulation explicites. Les entrées fixes et les raccourcis des plugins conservent leur emplacement. Pas de nouvel éditeur HSS : le serveur reste la source de l'ordre et du contenu de ces sections.
+- Diagnostic : mesure de la durée jusqu'à la première rangée disponible en plus du chargement total. Calcul de la taille et vidage du cache d'images déportés hors du thread UI.
+- Tests automatiques de progression réelle sur HTTP, limitation de concurrence, annulation, ordre, focus, filtres Watch Control et personnalisation. Le pipeline valide aussi les tests antérieurs avant publication. Aucun résultat de performance sur téléviseur n'est revendiqué avant validation réelle.
+
+## Nouveautés 0.4.0-alpha01
 
 - Retour TV : Paramètres devient le dernier élément de la liste défilante, après les bibliothèques et les éléments « Plus ». Profil, Accueil et Recherche restent fixes ; les bibliothèques disposent d'une ligne visible supplémentaire.
 - Démarrage : le sélecteur Bonfire authentifié ne dépend plus de la liste publique Jellyfin, de la version serveur ou de Quick Connect. Les comptes publics sont chargés pour un serveur sans Bonfire, lorsqu'aucun compte Bonfire valide n'est enregistré ou lorsqu'on choisit un autre compte. La détection Bonfire, les PIN et la validation de la nouvelle identité restent obligatoires ; les erreurs de détection ne permettent pas un contournement.
@@ -90,7 +99,7 @@ Sur Linux, avec Git, Java 21 et SDK Android (consulter le catalogue `gradle/libs
 ```bash
 bash scripts/apply.sh
 cd wholphin
-./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --tests '*DragonUpdateTest' --tests '*HomeScreenSectionsTest' --tests '*DragonNavigationTest' --tests '*DragonWatchContractTest' --tests '*DragonWatchHttpTest' --tests '*DragonStartupTest' --tests '*TestMainActivityViewModel.startup*' --no-daemon
+./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --tests '*DragonUpdateTest' --tests '*HomeScreenSectionsTest' --tests '*DragonNavigationTest' --tests '*DragonWatchContractTest' --tests '*DragonWatchHttpTest' --tests '*DragonStartupTest' --tests '*DragonPerformanceTest' --tests '*TestMainActivityViewModel.startup*' --no-daemon
 ./gradlew :app:assembleDefaultDebug --no-daemon
 ```
 
@@ -125,7 +134,7 @@ Le workflow `.github/workflows/build.yml` reprend ces opérations sur un runner 
 - 0.1.1 : signature permanente, mise à jour intégrée et diagnostic local. Validée (alpha01).
 - 0.2.0 : synchronisation Home Screen Sections et repli sur l'accueil natif ; Studio Collections / Collection Shuffle. Validée (alpha02).
 - 0.3.0 : identité Dragon Stream et navigation améliorée. Validée (alpha01).
-- 0.4.0 : Watch Control / Watch Finder ; démarrage plus rapide et Paramètres en dernier. Corrections en développement, intégrations encore à réaliser.
-- 0.5.0 : Media Support.
-- 0.6.0 : optimisation, accessibilité et personnalisation.
+- 0.4.0 : Watch Control / Watch Finder ; démarrage plus rapide et Paramètres en dernier. Intégrations publiées en DEV ; validation TV à confirmer.
+- 0.5.0 : Media Support, reporté avec les autres intégrations jusqu’à finalisation des plugins.
+- 0.6.0 : optimisation, accessibilité et personnalisation. En cours de validation.
 - 1.0.0 : release stable.

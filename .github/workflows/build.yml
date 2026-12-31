@@ -1,7 +1,7 @@
 name: Build Dragon Stream alpha
 on:
   push:
-    branches: [main, 'dev/0.4.0']
+    branches: [main, 'dev/0.6.0']
   workflow_dispatch:
 permissions:
   contents: read
@@ -108,7 +108,7 @@ jobs:
           fi
       - name: Test startup, navigation, theme, Bonfire, HSS and secure updater
         working-directory: wholphin
-        run: ./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --tests '*DragonUpdateTest' --tests '*HomeScreenSectionsTest' --tests '*DragonNavigationTest' --tests '*DragonWatchContractTest' --tests '*DragonWatchHttpTest' --tests '*DragonStartupTest' --tests '*TestMainActivityViewModel.startup*' --no-daemon
+        run: ./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --tests '*DragonUpdateTest' --tests '*HomeScreenSectionsTest' --tests '*DragonNavigationTest' --tests '*DragonWatchContractTest' --tests '*DragonWatchHttpTest' --tests '*DragonStartupTest' --tests '*DragonPerformanceTest' --tests '*TestMainActivityViewModel.startup*' --no-daemon
       - name: Build optimized DEV APK
         working-directory: wholphin
         env:
@@ -127,12 +127,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          apk=wholphin/app/build/outputs/apk/default/debug/DragonTV-default-debug-0.4.0-alpha01-8.apk
+          apk=wholphin/app/build/outputs/apk/default/debug/DragonTV-default-debug-0.6.0-alpha01-9.apk
           aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
           "$aapt" dump badging "$apk" > apk-badging.txt
           grep -F "package: name='fr.dragon.tv.debug'" apk-badging.txt
-          grep -F "versionCode='8'" apk-badging.txt
-          grep -F "versionName='0.4.0-alpha01'" apk-badging.txt
+          grep -F "versionCode='9'" apk-badging.txt
+          grep -F "versionName='0.6.0-alpha01'" apk-badging.txt
           grep -F "application-label:'Dragon Stream (DEV)'" apk-badging.txt
           grep -F "leanback-launchable-activity:" apk-badging.txt
           if grep -F "application-debuggable" apk-badging.txt; then
@@ -166,7 +166,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: DragonTV-0.4.0-alpha01-validation
+          name: DragonTV-0.6.0-alpha01-validation
           path: |
             wholphin/app/build/test-results/testDefaultDebugUnitTest/
             wholphin/app/build/outputs/mapping/defaultDebug/mapping.txt
@@ -176,9 +176,9 @@ jobs:
         if: steps.signing.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: DragonTV-0.4.0-alpha01-signed
+          name: DragonTV-0.6.0-alpha01-signed
           path: |
-            wholphin/app/build/outputs/apk/default/debug/DragonTV-default-debug-0.4.0-alpha01-8.apk
+            wholphin/app/build/outputs/apk/default/debug/DragonTV-default-debug-0.6.0-alpha01-9.apk
             DragonTV-DEV.cert-sha256
           if-no-files-found: error
 
@@ -193,7 +193,7 @@ jobs:
       - name: Retrieve tested signed APK
         uses: actions/download-artifact@v4
         with:
-          name: DragonTV-0.4.0-alpha01-signed
+          name: DragonTV-0.6.0-alpha01-signed
           path: apks
       - name: Publish universal APK as prerelease
         env:
@@ -203,8 +203,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag=v0.4.0-alpha01
-          mapfile -t apks < <(find apks -type f -name 'DragonTV-default-debug-0.4.0-alpha01-8.apk')
+          tag=v0.6.0-alpha01
+          mapfile -t apks < <(find apks -type f -name 'DragonTV-default-debug-0.6.0-alpha01-9.apk')
           mapfile -t certs < <(find apks -type f -name 'DragonTV-DEV.cert-sha256')
           test "${#apks[@]}" -eq 1
           test "${#certs[@]}" -eq 1
@@ -218,5 +218,5 @@ jobs:
           fi
           gh release create "$tag" DragonTV-DEV.apk DragonTV-DEV.apk.sha256 DragonTV-DEV.cert-sha256 \
             --target "$GITHUB_SHA" --prerelease \
-            --title "Dragon Stream 0.4.0-alpha01 (DEV)" \
-            --notes "Optimisation du démarrage : profils Bonfire prioritaires, vérifications secondaires différées. Paramètres après toutes les bibliothèques. Watch Control : masquage, restauration, exclusions de l’accueil et progression. Watch Finder : tirage au sort, groupe, affinités et thèmes. Identité visuelle et mise à jour permanente conservées. APK universel DEV optimisé. Validation sur téléviseur à effectuer."
+            --title "Dragon Stream 0.6.0-alpha01 (DEV)" \
+            --notes "Accueil HSS et Jellyfin progressifs, requêtes bornées et annulées au changement de profil. Navigation : focus stable, arrière-plans différés, personnalisation des bibliothèques et favoris, sauvegarde explicite. Diagnostic premier affichage et chargement total. Aucun nouveau plugin intégré. Signature et mises à jour conservées. Validation sur téléviseur à effectuer."

@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index 8e8b259fa9d825454128dae3d811b95c43dd15e8..ee66ac246654cf04fa58bc9244b632e4d8ddb2ff 100644
+index 8e8b259fa9d825454128dae3d811b95c43dd15e8..f94ab9b5f168abe01100bf1549174978009c64b8 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -72,11 +72,11 @@ configure<ApplicationExtension> {
@@ -12,8 +12,8 @@ index 8e8b259fa9d825454128dae3d811b95c43dd15e8..ee66ac246654cf04fa58bc9244b632e4
          targetSdk = libs.versions.targetSdk.getInt()
 -        versionCode = gitTags.trim().lines().size
 -        versionName = gitDescribe.trim().removePrefix("v").ifBlank { "0.0.0" }
-+        versionCode = 8
-+        versionName = "0.4.0-alpha01"
++        versionCode = 9
++        versionName = "0.6.0-alpha01"
          testInstrumentationRunner = "com.github.damontecres.wholphin.test.WholphinTestRunner"
  
          buildConfigField("long", "BUILD_TIME", System.currentTimeMillis().toString())
@@ -932,10 +932,10 @@ index 0000000000000000000000000000000000000000..9e99a58ec6bb4f905bc60d20592984c1
 +}
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonDiagnostics.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonDiagnostics.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..77f093ed9497ab17a085eae5390dd1147cce1cb6
+index 0000000000000000000000000000000000000000..3cff6723bbd457cc73e685a6c4f3bb353ba55d52
 --- /dev/null
 +++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonDiagnostics.kt
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,32 @@
 +package com.github.damontecres.wholphin.dragon
 +
 +import android.os.SystemClock
@@ -951,6 +951,7 @@ index 0000000000000000000000000000000000000000..77f093ed9497ab17a085eae5390dd114
 +        PICKER(R.string.dragon_diag_picker),
 +        PROFILES(R.string.dragon_diag_profiles),
 +        SWITCH(R.string.dragon_diag_switch),
++        HOME_FIRST_ROW(R.string.dragon_diag_home_first),
 +        HOME(R.string.dragon_diag_home),
 +        UPDATE(R.string.dragon_diag_update),
 +    }
@@ -960,6 +961,7 @@ index 0000000000000000000000000000000000000000..77f093ed9497ab17a085eae5390dd114
 +    private val _homeSource = MutableStateFlow(HssStatus.NOT_CHECKED)
 +    internal val homeSource = _homeSource.asStateFlow()
 +    internal fun setHomeSource(status: HssStatus) { _homeSource.value = status }
++    internal fun resetHomeTiming() { _samples.update { it - Stage.HOME_FIRST_ROW - Stage.HOME } }
 +    fun begin(): Long = SystemClock.elapsedRealtime()
 +    fun finish(stage: Stage, started: Long, success: Boolean = true) {
 +        val duration = (SystemClock.elapsedRealtime() - started).coerceAtLeast(0)
@@ -968,10 +970,10 @@ index 0000000000000000000000000000000000000000..77f093ed9497ab17a085eae5390dd114
 +}
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonHssHome.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonHssHome.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..10708b1c61e9930537ec8db4da9241632a9c289c
+index 0000000000000000000000000000000000000000..43bb16a6569ee974867849be79dc1fe3cb3108af
 --- /dev/null
 +++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonHssHome.kt
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,155 @@
 +package com.github.damontecres.wholphin.dragon
 +
 +import com.github.damontecres.wholphin.data.model.BaseItem
@@ -998,65 +1000,70 @@ index 0000000000000000000000000000000000000000..10708b1c61e9930537ec8db4da924163
 +import org.jellyfin.sdk.model.api.ItemSortBy
 +import org.jellyfin.sdk.model.api.SortOrder
 +import org.jellyfin.sdk.model.api.request.GetItemsRequest
-+import java.util.concurrent.ConcurrentHashMap
-+import java.util.concurrent.atomic.AtomicInteger
 +import javax.inject.Inject
 +import javax.inject.Singleton
 +
-+internal data class HssHomeResult(val status: HssStatus, val rows: List<HomeRowLoadingState.Success> = emptyList())
++internal data class HssHomeResult(
++    val status: HssStatus,
++    val rows: List<HomeRowLoadingState.Success> = emptyList(),
++    val slots: List<HomeRowLoadingState> = rows,
++)
 +
 +@Singleton
 +class DragonHssHome @Inject constructor(private val api: HomeScreenSectionsApi) {
-+    internal suspend fun load(session: HssSession, language: String, limit: Int): HssHomeResult {
++    internal suspend fun load(
++        session: HssSession,
++        language: String,
++        limit: Int,
++        onProgress: suspend (List<HomeRowLoadingState>) -> Unit = {},
++    ): HssHomeResult {
 +        val layout = withTimeoutOrNull(9_000) { api.layout(session, language) }
 +            ?: return HssHomeResult(HssStatus.FAILED)
 +        if (layout.status != HssStatus.ACTIVE) return HssHomeResult(layout.status)
 +
-+        // Preserve the server's order, even when requests finish out of order. Never store rows
-+        // or credentials across profile changes. A slow or broken section must not block all others.
-+        val rows = ConcurrentHashMap<Int, HomeRowLoadingState.Success>()
-+        val failures = AtomicInteger(0)
-+        val requests = Semaphore(4)
++        // Slots are in server order, even when a later network request finishes first.
++        val sections = layout.sections.filterNot { it.webOnly }
++        val slots = sections.map<HssSection, HomeRowLoadingState> {
++            HomeRowLoadingState.Pending(StringStringProvider(it.title))
++        }.toMutableList()
++        var failures = layout.sections.size - sections.size
 +        val finished = withTimeoutOrNull(15_000) {
-+            coroutineScope {
-+                layout.sections.mapIndexed { index, section ->
-+                    async {
-+                        if (section.webOnly) {
-+                            failures.incrementAndGet()
-+                            return@async
-+                        }
-+                        try {
-+                            val row = if (section.studioGroups) {
-+                                studioRow(session, section, limit)
-+                            } else requests.withPermit {
-+                                val items = api.items(session, section, language, limit)
-+                                val options = options(section)
-+                                HomeRowLoadingState.Success(
-+                                    title = StringStringProvider(section.title),
-+                                    items = items.map { BaseItem(it, options.useSeries) },
-+                                    viewOptions = options,
-+                                    rowType = watchingType(section),
-+                                    showViewMore = false,
-+                                    allowDetailsMenu = section.showDetailsMenu,
-+                                )
-+                            }
-+                            if (row.items.isNotEmpty()) rows[index] = row
-+                        } catch (e: CancellationException) { throw e }
-+                        catch (_: Exception) { failures.incrementAndGet() }
++            progressiveRows(sections.size, load = { index ->
++                val section = sections[index]
++                try {
++                    if (section.studioGroups) studioRow(session, section, limit)
++                    else {
++                        val items = api.items(session, section, language, limit)
++                        val options = options(section)
++                        HomeRowLoadingState.Success(
++                            title = StringStringProvider(section.title),
++                            items = items.map { BaseItem(it, options.useSeries) },
++                            viewOptions = options,
++                            rowType = watchingType(section),
++                            showViewMore = false,
++                            allowDetailsMenu = section.showDetailsMenu,
++                        )
 +                    }
-+                }.awaitAll()
-+            }
++                } catch (e: CancellationException) { throw e }
++                catch (_: Exception) { null }
++            }, onRow = { index, row ->
++                if (row == null) failures++
++                slots[index] = row ?: slots[index].finishedEmpty()
++                if (slots.any { it.hasCards() }) onProgress(slots.toList())
++            })
 +            true
 +        } == true
-+        val ordered = rows.toSortedMap().values.toList()
++        val complete = slots.map { it.finishedEmpty() }
++        val ordered = complete.filterIsInstance<HomeRowLoadingState.Success>().filter { it.hasCards() }
 +        return HssHomeResult(
 +            when {
-+                ordered.isEmpty() && (!finished || failures.get() > 0) -> HssStatus.FAILED
++                ordered.isEmpty() && (!finished || failures > 0) -> HssStatus.FAILED
 +                ordered.isEmpty() -> HssStatus.EMPTY
-+                !finished || failures.get() > 0 -> HssStatus.PARTIAL
++                !finished || failures > 0 -> HssStatus.PARTIAL
 +                else -> HssStatus.ACTIVE
 +            },
 +            ordered,
++            complete,
 +        )
 +    }
 +
@@ -1145,6 +1152,66 @@ index 0000000000000000000000000000000000000000..06a129168dc078cde67385e8044a8767
 +    onBonfireStatus(enabled)
 +    return if (enabled && loadProfiles()) emptyList() else loadPublicUsers()
 +}
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonProgressiveRows.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonProgressiveRows.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..df3ec75e05f81d90f03dc7545099d941b8e2a11b
+--- /dev/null
++++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonProgressiveRows.kt
+@@ -0,0 +1,54 @@
++package com.github.damontecres.wholphin.dragon
++
++import com.github.damontecres.wholphin.util.HomeRowLoadingState
++import kotlinx.coroutines.async
++import kotlinx.coroutines.coroutineScope
++import kotlinx.coroutines.selects.select
++import kotlinx.coroutines.sync.Semaphore
++import kotlinx.coroutines.sync.withPermit
++
++/**
++ * Bounded parallel reads, with a single consumer. Results are delivered as they
++ * become available, but their original slot never changes. Cancellation reaches
++ * every outstanding request, including requests waiting for a permit.
++ */
++internal suspend fun <T> progressiveRows(
++    count: Int,
++    parallelism: Int = 4,
++    load: suspend (Int) -> T,
++    onRow: suspend (Int, T) -> Unit,
++) = coroutineScope {
++    require(count >= 0 && parallelism > 0)
++    val permits = Semaphore(parallelism)
++    val pending = List(count) { index ->
++        index to async { permits.withPermit { load(index) } }
++    }.toMutableList()
++    while (pending.isNotEmpty()) {
++        val (index, row) = select<Pair<Int, T>> {
++            pending.forEach { (index, task) -> task.onAwait { result -> index to result } }
++        }
++        pending.removeAll { it.first == index }
++        onRow(index, row)
++    }
++}
++
++internal fun HomeRowLoadingState.hasCards(): Boolean =
++    this is HomeRowLoadingState.Success && items.any { it != null }
++
++internal fun List<HomeRowLoadingState>.firstFocusableRow(preferred: Int): Int? =
++    preferred.takeIf { getOrNull(it)?.hasCards() == true }
++        ?: indexOfFirst { it.hasCards() }.takeIf { it >= 0 }
++
++/** Keep the original indices while loading, including empty/failed sections.
++ * Removing them would move a card under the remote's current focus. */
++internal fun HomeRowLoadingState.finishedEmpty(): HomeRowLoadingState =
++    if (this is HomeRowLoadingState.Pending || this is HomeRowLoadingState.Loading)
++        HomeRowLoadingState.Success(title, emptyList(), showViewMore = false)
++    else this
++
++internal fun List<HomeRowLoadingState>.withWatchFilter(filter: WatchHomeFilter): List<HomeRowLoadingState> =
++    map { row ->
++        if (row is HomeRowLoadingState.Success) row.copy(
++            items = row.items.filterNot { watchFilteredHomeItem(it, row.rowType, filter) },
++        ) else row
++    }
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchApi.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchApi.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..00cfbf0a872e1ec52a739e853baa7f312e1f2b95
@@ -2463,11 +2530,158 @@ index 17312378d3227faacc9f02ecc1fb7f7a9903d580..24c21a78aaedb600773dc1f294a50df6
              } catch (ex: Exception) {
                  Timber.e(ex, "Exception during app upgrade")
              }
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/services/BackdropService.kt b/app/src/main/java/com/github/damontecres/wholphin/services/BackdropService.kt
+index 66ef284cdad0f0d9d45b7502c3a4a83c154fec7c..8b60d1259ed9d71933a8623b6541b319bfda75e7 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/services/BackdropService.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/services/BackdropService.kt
+@@ -20,6 +20,7 @@ import com.github.damontecres.wholphin.preferences.AppPreferences
+ import com.github.damontecres.wholphin.preferences.BackdropStyle
+ import com.github.damontecres.wholphin.util.WholphinDispatchers
+ import dagger.hilt.android.qualifiers.ApplicationContext
++import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.FlowPreview
+ import kotlinx.coroutines.delay
+ import kotlinx.coroutines.flow.MutableStateFlow
+@@ -146,6 +147,9 @@ class BackdropService
+                         ImageRequest
+                             .Builder(context)
+                             .data(imageUrl)
++                            // Palette extraction does not need a full-resolution TV bitmap.
++                            // The visible backdrop request keeps its original resolution.
++                            .size(320, 180)
+                             .allowHardware(false)
+                             .bitmapConfig(Bitmap.Config.ARGB_8888)
+                             .build()
+@@ -160,8 +164,10 @@ class BackdropService
+                     } else {
+                         ExtractedColors.DEFAULT
+                     }
+-                } catch (e: Exception) {
+-                    Timber.e(e, "Error extracting colors from URL: $imageUrl")
++                } catch (e: CancellationException) {
++                    throw e
++                } catch (_: Exception) {
++                    Timber.w("Error extracting backdrop colors")
+                     ExtractedColors.DEFAULT
+                 }
+             }
+@@ -231,6 +237,8 @@ class BackdropService
+                     tertiaryColor,
+                 )
+                 ExtractedColors(primaryColor, secondaryColor, tertiaryColor)
++            } catch (e: CancellationException) {
++                throw e
+             } catch (e: Exception) {
+                 Timber.e(e, "Error extracting palette colors")
+                 ExtractedColors.DEFAULT
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/services/HomeSettingsService.kt b/app/src/main/java/com/github/damontecres/wholphin/services/HomeSettingsService.kt
+index 1c05640e16bc61b57539b47866d4eec9c8d9f9df..0a3a10cab2cca26bb7b59b2be6495151fa0a1267 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/services/HomeSettingsService.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/services/HomeSettingsService.kt
+@@ -4,6 +4,7 @@ import android.content.Context
+ import androidx.annotation.StringRes
+ import androidx.annotation.VisibleForTesting
+ import com.github.damontecres.wholphin.R
++import com.github.damontecres.wholphin.dragon.WatchSession
+ import com.github.damontecres.wholphin.data.JellyfinServerDao
+ import com.github.damontecres.wholphin.data.ServerRepository
+ import com.github.damontecres.wholphin.data.model.HomePageSettings
+@@ -22,8 +23,12 @@ import com.github.damontecres.wholphin.ui.util.ResStringProvider
+ import com.github.damontecres.wholphin.ui.util.StringProvider
+ import com.github.damontecres.wholphin.ui.util.StringStringProvider
+ import dagger.hilt.android.qualifiers.ApplicationContext
++import kotlinx.coroutines.currentCoroutineContext
++import kotlinx.coroutines.ensureActive
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.update
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.sync.withLock
+ import kotlinx.serialization.ExperimentalSerializationApi
+ import kotlinx.serialization.json.Json
+ import kotlinx.serialization.json.JsonElement
+@@ -64,6 +69,13 @@ class HomeSettingsService
+          */
+         val currentSettings = MutableStateFlow(HomePageResolvedSettings.EMPTY)
+ 
++        // The UUID alone is insufficient if the profile or its credentials change.
++        @Volatile private var settingsOwner: WatchSession? = null
++        private val settingsLoadLock = Mutex()
++
++        internal fun settingsFor(owner: WatchSession, value: HomePageResolvedSettings = currentSettings.value): HomePageResolvedSettings? =
++            value.takeIf { settingsOwner == owner && it != HomePageResolvedSettings.EMPTY && it.userId == owner.userId }
++
+         /**
+          * Saves a [HomePageSettings] to the server for the user under the display preference ID
+          *
+@@ -165,6 +177,8 @@ class HomeSettingsService
+         private suspend fun tryLoad(block: suspend () -> HomePageSettings?): HomePageSettings? =
+             try {
+                 block.invoke()
++            } catch (ex: CancellationException) {
++                throw ex
+             } catch (ex: Exception) {
+                 Timber.w(ex, "Error loading settings")
+                 null
+@@ -205,7 +219,11 @@ class HomeSettingsService
+          *
+          * Does not persist either the server nor default
+          */
+-        suspend fun loadCurrentSettings(user: JellyfinUser) {
++        suspend fun loadCurrentSettings(user: JellyfinUser) = settingsLoadLock.withLock {
++            val owner = WatchSession.from(serverRepository.current.value)
++                ?.takeIf { it.serverId == user.serverId && it.userId == user.id && it.token == user.accessToken }
++                ?: return@withLock
++            settingsOwner = null
+             currentSettings.update { HomePageResolvedSettings.EMPTY }
+ 
+             Timber.v("Getting setting for %s", user.id)
+@@ -219,7 +237,17 @@ class HomeSettingsService
+                     null
+                 }
+             Timber.v("Found settings: %s", settings != null)
+-            val resolvedSettings = settings ?: createDefault(user.id)
++            val resolvedSettings = settings ?: try {
++                createDefault(user.id)
++            } catch (ex: CancellationException) {
++                throw ex
++            } catch (_: Exception) {
++                // A failed native layout must not crash or prevent an independent HSS load.
++                return@withLock
++            }
++            currentCoroutineContext().ensureActive()
++            if (WatchSession.from(serverRepository.current.value) != owner) return@withLock
++            settingsOwner = owner
+             currentSettings.update { resolvedSettings }
+         }
+ 
+@@ -260,10 +288,13 @@ class HomeSettingsService
+             source: HomePageSettingsSource,
+             settings: HomePageSettings,
+         ) {
++            val owner = WatchSession.from(serverRepository.current.value) ?: return
+             val resolvedRows =
+                 settings.rows.mapIndexed { index, config ->
+                     resolve(index, config)
+                 }
++            currentCoroutineContext().ensureActive()
++            if (WatchSession.from(serverRepository.current.value) != owner || settingsOwner != owner) return
+             currentSettings.update { it.copy(rows = resolvedRows) }
+             serverRepository.currentUser?.let { user ->
+                 val toSave = user.updateConfig { it.copy(homeSettingsSource = source) }
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/services/NavDrawerService.kt b/app/src/main/java/com/github/damontecres/wholphin/services/NavDrawerService.kt
-index ea45cd75cfbff41d50e5c1a508f5c265a7762566..66bf2e9c1c3c764a2fc06b8a5a06d3004e14215b 100644
+index ea45cd75cfbff41d50e5c1a508f5c265a7762566..8ef11dbe3c3eb9c1ce469c0d2cffece67f678a2a 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/services/NavDrawerService.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/services/NavDrawerService.kt
-@@ -20,6 +20,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
+@@ -4,6 +4,8 @@ import android.content.Context
+ import com.github.damontecres.wholphin.data.ServerPreferencesDao
+ import com.github.damontecres.wholphin.data.ServerRepository
+ import com.github.damontecres.wholphin.data.model.JellyfinUser
++import com.github.damontecres.wholphin.data.model.NavDrawerPinnedItem
++import com.github.damontecres.wholphin.dragon.WatchSession
+ import com.github.damontecres.wholphin.data.model.NavPinType
+ import com.github.damontecres.wholphin.data.model.ServerUserConfig
+ import com.github.damontecres.wholphin.services.hilt.DefaultCoroutineScope
+@@ -20,6 +22,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
  import kotlinx.coroutines.CancellationException
  import kotlinx.coroutines.CoroutineScope
  import kotlinx.coroutines.delay
@@ -2476,24 +2690,69 @@ index ea45cd75cfbff41d50e5c1a508f5c265a7762566..66bf2e9c1c3c764a2fc06b8a5a06d300
  import kotlinx.coroutines.flow.MutableStateFlow
  import kotlinx.coroutines.flow.StateFlow
  import kotlinx.coroutines.flow.collectLatest
-@@ -73,6 +75,8 @@ class NavDrawerService
+@@ -55,6 +59,11 @@ class NavDrawerService
+     ) {
+         private val _state = MutableStateFlow(NavDrawerItemState())
+         val state: StateFlow<NavDrawerItemState> = _state
++        @Volatile private var loadedOwner: WatchSession? = null
++
++        internal fun hasLoadedMenu(owner: WatchSession, value: NavDrawerItemState): Boolean =
++            loadedOwner == owner && value.loaded &&
++                value.ownerServerId == owner.serverId && value.ownerUserId == owner.userId
+ 
+         init {
+             // Handle updating the nav drawer when the user changes
+@@ -73,8 +82,15 @@ class NavDrawerService
                  )
                  try {
                      if (user != null && userDto != null && user.id == userDto.id) {
 +                        // Never leave the previous profile's library list visible during a switch.
-+                        _state.update { it.forUser(user.serverId, user.id) }
++                        val owner = WatchSession.from(serverRepository.current.value)
++                        if (loadedOwner != owner) {
++                            loadedOwner = null
++                            _state.update { NavDrawerItemState(ownerServerId = user.serverId, ownerUserId = user.id) }
++                        } else _state.update { it.forUser(user.serverId, user.id) }
                          updateNavDrawer(user, userDto, discoverActive)
                      } else {
++                        loadedOwner = null
                          _state.update { NavDrawerItemState() }
-@@ -242,11 +246,18 @@ class NavDrawerService
                      }
+                 } catch (ex: CancellationException) {
+@@ -192,6 +208,9 @@ class NavDrawerService
+             userDto: ServerUserConfig,
+             discoverActive: Boolean,
+         ) {
++            val owner = WatchSession.from(serverRepository.current.value)
++                ?.takeIf { it.serverId == user.serverId && it.userId == user.id && it.token == user.accessToken }
++                ?: return
+             val builtins =
+                 buildList {
+                     add(NavDrawerItem.Favorites)
+@@ -225,31 +244,36 @@ class NavDrawerService
+                     serverPreferencesDao.getNavDrawerPinnedItems(user).associateBy { it.itemId }
                  }
  
+-            val items = mutableListOf<NavDrawerItem>()
+-            val moreItems = mutableListOf<NavDrawerItem>()
+-            allItems
+-                // Sort by order if non-default, existing items before customize will have -1 value
+-                // New items from the server will get Int.MAX_VALUE
+-                // Items the user doesn't have access to anymore will be skipped
+-                .sortedBy { navDrawerPins[it.id]?.order?.takeIf { it >= 0 } ?: Int.MAX_VALUE }
+-                .forEach {
+-                    // Assume pinned if unknown
+-                    val pinned = navDrawerPins[it.id]?.type ?: NavPinType.PINNED
+-                    if (pinned == NavPinType.PINNED) {
+-                        items.add(it)
+-                    } else {
+-                        moreItems.add(it)
+-                    }
+-                }
++            val (items, moreItems) = orderDrawerItems(allItems, navDrawerPins.values.toList())
+ 
 +            currentCoroutineContext().ensureActive()
-+            val active = serverRepository.current.value?.user
-+            if (active == null || active.id != user.id || active.serverId != user.serverId ||
-+                active.accessToken != user.accessToken
-+            ) return
++            if (WatchSession.from(serverRepository.current.value) != owner) return
++            loadedOwner = owner
              _state.update {
                  it.copy(
                      items = items,
@@ -2501,21 +2760,53 @@ index ea45cd75cfbff41d50e5c1a508f5c265a7762566..66bf2e9c1c3c764a2fc06b8a5a06d300
                      allLibraries = allLibraries,
 +                    ownerServerId = user.serverId,
 +                    ownerUserId = user.id,
++                    loaded = true,
                  )
              }
          }
-@@ -258,6 +269,13 @@ data class NavDrawerItemState(
++
++        /** Apply the confirmed local ordering to already loaded libraries without
++         * a second network request. A later real server refresh still reads the DB. */
++        internal fun applySavedMenu(owner: WatchSession, pins: List<NavDrawerPinnedItem>) {
++            if (WatchSession.from(serverRepository.current.value) != owner) return
++            _state.update { current ->
++                if (!hasLoadedMenu(owner, current)) current
++                else {
++                    val (items, more) = orderDrawerItems(current.items + current.moreItems, pins)
++                    current.copy(items = items, moreItems = more)
++                }
++            }
++        }
++
+     }
+ 
+ data class NavDrawerItemState(
+@@ -258,6 +282,27 @@ data class NavDrawerItemState(
      val nowPlayingEnabled: Boolean = false,
      val nowPlayingTitle: String? = null,
      val allLibraries: List<Library> = emptyList(),
 -)
 +    val ownerServerId: UUID? = null,
 +    val ownerUserId: UUID? = null,
++    val loaded: Boolean = false,
 +) {
 +    /** Hide the old data immediately, even before the asynchronous refresh has started. */
 +    fun forUser(serverId: UUID, userId: UUID): NavDrawerItemState =
 +        if (ownerServerId == serverId && ownerUserId == userId) this
 +        else NavDrawerItemState(ownerServerId = serverId, ownerUserId = userId)
++}
++
++/** Unknown/new libraries retain their server order and are pinned by default.
++ * Only entries returned by the authenticated server are ever considered. */
++internal fun orderDrawerItems(
++    available: List<NavDrawerItem>,
++    pins: List<NavDrawerPinnedItem>,
++): Pair<List<NavDrawerItem>, List<NavDrawerItem>> {
++    val preferences = pins.associateBy { it.itemId }
++    val ordered = available.distinctBy { it.id }.sortedBy {
++        preferences[it.id]?.order?.takeIf { order -> order >= 0 } ?: Int.MAX_VALUE
++    }
++    return ordered.partition { preferences[it.id]?.type != NavPinType.UNPINNED }
 +}
  
  val UserDto.tvAccess: Boolean get() = policy?.enableLiveTvAccess == true
@@ -3112,6 +3403,24 @@ index a00de8e4df246b9f31032d3ec3ba2235f92d7327..018518590248efbba0b69daccb53c8e4
  ) {
      val content =
          "# ${version}\n" +
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/services/UserSwitchListener.kt b/app/src/main/java/com/github/damontecres/wholphin/services/UserSwitchListener.kt
+index b208d663f6b709be366b58bf45952d267830308d..008f4f6cceb656c90dd6dfba247d9b68287336f7 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/services/UserSwitchListener.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/services/UserSwitchListener.kt
+@@ -44,10 +44,12 @@ class UserSwitchListener
+             context.lifecycleScope.launchDefault {
+                 serverRepository.currentUserFlow
+                     .distinctUntilChanged { old, new ->
+-                        old?.id == new?.id && old?.uiLanguage == new?.uiLanguage
++                        old?.id == new?.id && old?.serverId == new?.serverId &&
++                            old?.accessToken == new?.accessToken && old?.uiLanguage == new?.uiLanguage
+                     }.collectLatest { user ->
+                         Timber.d("UserSwitch: %s", user?.id)
+                         seerrServerRepository.clear()
++                        serverRepository.serverPluginInstalled.value = false
+                         homeSettingsService.currentSettings.update { HomePageResolvedSettings.EMPTY }
+                         if (user != null) {
+                             switchUser(user)
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/cards/StudioCard.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/cards/StudioCard.kt
 index c128285ddab78c68173d6fe1923304618d4104db..5e309c0485270c3cd9060c6cc9a1dc9ffda574c9 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/cards/StudioCard.kt
@@ -3295,18 +3604,63 @@ index f87010d929c43181eec2a24d956f5b97e17fb4fe..4f6b99a6522984e53efa8fcb7306b8b9
                  DialogItem(
                      text = R.string.remove_next_up,
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomePage.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomePage.kt
-index bf24ae0087e58f9e66a5d6ae6a75fdf37b081566..697a8b2821bf8ffbf2a7ddb57b422c4e7338fa8e 100644
+index bf24ae0087e58f9e66a5d6ae6a75fdf37b081566..5ff6898fa375b9704e3485296529ecd09bed463f 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomePage.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomePage.kt
-@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
+@@ -1,5 +1,6 @@
+ package com.github.damontecres.wholphin.ui.main
+ 
++import androidx.compose.foundation.background
+ import androidx.compose.foundation.ExperimentalFoundationApi
+ import androidx.compose.foundation.focusGroup
+ import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+@@ -45,9 +46,13 @@ import androidx.compose.ui.unit.DpSize
+ import androidx.compose.ui.unit.dp
+ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+ import androidx.lifecycle.compose.LifecycleStartEffect
++import androidx.tv.material3.Button
  import androidx.tv.material3.MaterialTheme
  import androidx.tv.material3.Text
  import com.github.damontecres.wholphin.R
++import com.github.damontecres.wholphin.dragon.firstFocusableRow
++import com.github.damontecres.wholphin.dragon.hasCards
 +import com.github.damontecres.wholphin.dragon.isDragonStudioGroup
  import com.github.damontecres.wholphin.data.model.BaseItem
  import com.github.damontecres.wholphin.data.model.HomeRowConfig
  import com.github.damontecres.wholphin.data.model.HomeRowViewOptions
-@@ -133,12 +134,13 @@ fun HomePage(
+@@ -105,7 +110,7 @@ fun HomePage(
+     val context = LocalContext.current
+     LifecycleStartEffect(Unit) {
+         viewModel.init()
+-        onStopOrDispose { }
++        onStopOrDispose { viewModel.cancelHomeBackdrop() }
+     }
+     val state by viewModel.state.collectAsState()
+     val loading = state.loadingState
+@@ -114,7 +119,7 @@ fun HomePage(
+ 
+     when (val state = loading) {
+         is LoadingState.Error -> {
+-            ErrorMessage(state, modifier)
++            DragonHomeRetry(R.string.dragon_home_load_error, viewModel::retry, modifier, takeFocus = true)
+         }
+ 
+         LoadingState.Loading,
+@@ -124,6 +129,13 @@ fun HomePage(
+         }
+ 
+         LoadingState.Success -> {
++            if (refreshing != LoadingState.Loading && homeRows.none { it.hasCards() }) {
++                DragonHomeRetry(
++                    if (refreshing is LoadingState.Error) R.string.dragon_home_load_error else R.string.dragon_home_empty,
++                    viewModel::retry, modifier, takeFocus = true,
++                )
++                return
++            }
+             var showContextMenu by remember { mutableStateOf<ContextMenu?>(null) }
+             var showPlaylistDialog by remember { mutableStateOf<UUID?>(null) }
+             var overviewDialog by remember { mutableStateOf<ItemDetailsDialogInfo?>(null) }
+@@ -133,12 +145,13 @@ fun HomePage(
  
              val onFocusPosition = remember { { it: RowColumn -> position = it } }
              val currentHomePrefs by rememberUpdatedState(preferences.appPreferences.homePagePreferences)
@@ -3321,7 +3675,7 @@ index bf24ae0087e58f9e66a5d6ae6a75fdf37b081566..697a8b2821bf8ffbf2a7ddb57b422c4e
                          ) {
                              viewModel.navigationManager.navigateTo(Destination.Playback(item))
                          } else {
-@@ -148,10 +150,11 @@ fun HomePage(
+@@ -148,10 +161,11 @@ fun HomePage(
                  }
              val onLongClickItem =
                  remember {
@@ -3335,7 +3689,126 @@ index bf24ae0087e58f9e66a5d6ae6a75fdf37b081566..697a8b2821bf8ffbf2a7ddb57b422c4e
                          val canRemoveContinueWatching =
                              row?.rowType is HomeRowConfig.ContinueWatching || row?.rowType is HomeRowConfig.ContinueWatchingCombined
                          val canRemoveNextUp =
-@@ -574,7 +577,7 @@ fun HomePageHeader(
+@@ -207,12 +221,16 @@ fun HomePage(
+             val onClickViewMore =
+                 remember {
+                     { _: RowColumn, row: HomeRowLoadingState.Success ->
+-                        viewModel.navigationManager.navigateTo(
+-                            Destination.MoreHomeRow(row.title, row.rowType!!, row.items.size),
+-                        )
++                        row.rowType?.let { type ->
++                            viewModel.navigationManager.navigateTo(
++                                Destination.MoreHomeRow(row.title, type, row.items.size),
++                            )
++                        }
++                        Unit
+                     }
+                 }
+ 
++            Box(modifier = modifier) {
+             HomePageContent(
+                 homeRows = homeRows,
+                 position = position,
+@@ -226,8 +244,16 @@ fun HomePage(
+                 showLogo = preferences.appPreferences.interfacePreferences.showLogos,
+                 showViewMore = true,
+                 onClickViewMore = onClickViewMore,
+-                modifier = modifier,
++                modifier = Modifier.fillMaxSize(),
+             )
++            if (refreshing is LoadingState.Error) {
++                DragonHomeRetry(
++                    R.string.dragon_home_refresh_error, viewModel::retry,
++                    Modifier.align(Alignment.BottomEnd).background(MaterialTheme.colorScheme.surface).padding(10.dp),
++                    takeFocus = false,
++                )
++            }
++            }
+             overviewDialog?.let { info ->
+                 ItemDetailsDialog(
+                     info = info,
+@@ -265,6 +291,28 @@ fun HomePage(
+     }
+ }
+ 
++/** Localized network/empty feedback with a real, remotely focusable retry action. */
++@Composable
++private fun DragonHomeRetry(
++    message: Int,
++    retry: () -> Unit,
++    modifier: Modifier,
++    takeFocus: Boolean,
++) {
++    val focus = remember { FocusRequester() }
++    Column(
++        modifier = modifier,
++        horizontalAlignment = Alignment.CenterHorizontally,
++        verticalArrangement = Arrangement.Center,
++    ) {
++        Text(stringResource(message), modifier = Modifier.padding(12.dp))
++        Button(onClick = retry, modifier = Modifier.focusRequester(focus)) {
++            Text(stringResource(R.string.dragon_retry))
++        }
++    }
++    if (takeFocus) LaunchedEffect(Unit) { focus.tryRequestFocus() }
++}
++
+ val HomeRowLoadingState?.isContinueWatchingNextUp: Boolean
+     get() =
+         (this as? HomeRowLoadingState.Success).let { row ->
+@@ -314,24 +362,15 @@ fun HomePageContent(
+     val currentOnFocusPosition by rememberUpdatedState(onFocusPosition)
+     val currentOnClickPlay by rememberUpdatedState(onClickPlay)
+ 
++    val initialRow = homeRows.firstFocusableRow(position.row)
+     if (takeFocus) {
+-        LaunchedEffect(homeRows) {
+-            if (!firstFocused && homeRows.isNotEmpty()) {
+-                if (position.row >= 0) {
+-                    val index = position.row.coerceIn(0, rowFocusRequesters.lastIndex)
+-                    rowFocusRequesters.getOrNull(index)?.tryRequestFocus()
+-                    firstFocused = true
+-                } else {
+-                    // Waiting for the first home row to load, then focus on it
+-                    homeRows
+-                        .indexOfFirstOrNull { it is HomeRowLoadingState.Success && it.items.isNotEmpty() }
+-                        ?.let {
+-                            rowFocusRequesters[it].tryRequestFocus()
+-                            firstFocused = true
+-                            delay(50)
+-                            listState.scrollToItem(it)
+-                        }
+-                }
++        LaunchedEffect(initialRow, homeRows.size) {
++            if (!firstFocused && initialRow != null) {
++                // A later row may finish first. Place it in view before requesting focus,
++                // and do not steal focus when earlier rows arrive afterwards.
++                listState.scrollToItem(initialRow)
++                androidx.compose.runtime.withFrameNanos { }
++                firstFocused = runCatching { rowFocusRequesters[initialRow].requestFocus() }.getOrDefault(false)
+             }
+         }
+     }
+@@ -344,7 +383,9 @@ fun HomePageContent(
+                 Modifier
+                     .focusProperties {
+                         onEnter = {
+-                            rowFocusRequesters.getOrNull(currentPosition.row)?.tryRequestFocus()
++                            homeRows.firstFocusableRow(currentPosition.row)?.let {
++                                rowFocusRequesters[it].tryRequestFocus()
++                            }
+                         }
+                     }.fillMaxSize(),
+         ) {
+@@ -439,6 +480,7 @@ fun HomePageContent(
+                                                     remember(rowIndex, index) {
+                                                         { isFocused: Boolean ->
+                                                             if (isFocused) {
++                                                                firstFocused = true
+                                                                 currentOnFocusPosition(
+                                                                     RowColumn(
+                                                                         rowIndex,
+@@ -574,7 +616,7 @@ fun HomePageHeader(
          timeRemaining = item?.timeRemainingOrRuntime,
          endsAt = item?.data?.endDate,
          showLogo = showLogo,
@@ -3344,7 +3817,7 @@ index bf24ae0087e58f9e66a5d6ae6a75fdf37b081566..697a8b2821bf8ffbf2a7ddb57b422c4e
          modifier = modifier,
      )
  }
-@@ -659,6 +662,7 @@ fun HomePageCardContent(
+@@ -659,6 +701,7 @@ fun HomePageCardContent(
                  studioId = item.id,
                  name = item.name,
                  imageUrl = item.imageUrlOverride,
@@ -3353,10 +3826,10 @@ index bf24ae0087e58f9e66a5d6ae6a75fdf37b081566..697a8b2821bf8ffbf2a7ddb57b422c4e
                  onLongClick = onLongClick,
                  modifier = modifier.height(viewOptions.heightDp.dp),
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomeViewModel.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomeViewModel.kt
-index d02ba9073c7598d55f4a7e95e94217708ec95abc..18679bfe5aa41c48161741d572fec401a527da2f 100644
+index d02ba9073c7598d55f4a7e95e94217708ec95abc..f13f5283323773549e1a788170b6a67d11990d8b 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomeViewModel.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomeViewModel.kt
-@@ -3,6 +3,15 @@ package com.github.damontecres.wholphin.ui.main
+@@ -3,6 +3,18 @@ package com.github.damontecres.wholphin.ui.main
  import android.content.Context
  import androidx.lifecycle.ViewModel
  import androidx.lifecycle.viewModelScope
@@ -3364,7 +3837,10 @@ index d02ba9073c7598d55f4a7e95e94217708ec95abc..18679bfe5aa41c48161741d572fec401
 +import com.github.damontecres.wholphin.dragon.DragonWatchService
 +import com.github.damontecres.wholphin.dragon.WatchSession
 +import com.github.damontecres.wholphin.dragon.WatchHomeFilter
-+import com.github.damontecres.wholphin.dragon.watchFilteredHomeItem
++import com.github.damontecres.wholphin.R
++import com.github.damontecres.wholphin.dragon.progressiveRows
++import com.github.damontecres.wholphin.dragon.hasCards
++import com.github.damontecres.wholphin.dragon.withWatchFilter
 +import com.github.damontecres.wholphin.dragon.DragonHssHome
 +import com.github.damontecres.wholphin.dragon.HssSession
 +import com.github.damontecres.wholphin.dragon.HssStatus
@@ -3372,17 +3848,41 @@ index d02ba9073c7598d55f4a7e95e94217708ec95abc..18679bfe5aa41c48161741d572fec401
  import com.github.damontecres.wholphin.data.ServerRepository
  import com.github.damontecres.wholphin.data.model.BaseItem
  import com.github.damontecres.wholphin.data.model.HomeRowConfig
-@@ -38,6 +47,9 @@ import kotlinx.coroutines.CancellationException
+@@ -21,13 +33,10 @@ import com.github.damontecres.wholphin.services.NavigationManager
+ import com.github.damontecres.wholphin.services.ServerReportService
+ import com.github.damontecres.wholphin.services.UserPreferencesService
+ import com.github.damontecres.wholphin.services.deleteItem
+-import com.github.damontecres.wholphin.ui.collectLatestIn
+-import com.github.damontecres.wholphin.ui.combinePair
+ import com.github.damontecres.wholphin.ui.data.RowColumn
+ import com.github.damontecres.wholphin.ui.launchDefault
+ import com.github.damontecres.wholphin.ui.launchIO
+ import com.github.damontecres.wholphin.ui.showToast
+-import com.github.damontecres.wholphin.ui.util.EmptyStringProvider
+ import com.github.damontecres.wholphin.util.ExceptionHandler
+ import com.github.damontecres.wholphin.util.HomeRowLoadingState
+ import com.github.damontecres.wholphin.util.LoadingState
+@@ -37,20 +46,23 @@ import dagger.hilt.android.qualifiers.ApplicationContext
+ import kotlinx.coroutines.CancellationException
  import kotlinx.coroutines.Job
  import kotlinx.coroutines.async
- import kotlinx.coroutines.awaitAll
+-import kotlinx.coroutines.awaitAll
 +import kotlinx.coroutines.coroutineScope
 +import kotlinx.coroutines.currentCoroutineContext
 +import kotlinx.coroutines.ensureActive
  import kotlinx.coroutines.flow.MutableStateFlow
  import kotlinx.coroutines.flow.StateFlow
  import kotlinx.coroutines.flow.first
-@@ -51,6 +63,7 @@ import org.jellyfin.sdk.api.client.exception.InvalidStatusException
++import kotlinx.coroutines.flow.combine
++import kotlinx.coroutines.flow.collect
+ import kotlinx.coroutines.flow.update
+ import kotlinx.coroutines.launch
+-import kotlinx.coroutines.selects.select
+-import kotlinx.coroutines.sync.Semaphore
+-import kotlinx.coroutines.sync.withPermit
+ import kotlinx.coroutines.withContext
++import kotlinx.coroutines.withTimeoutOrNull
+ import org.jellyfin.sdk.api.client.exception.InvalidStatusException
  import org.jellyfin.sdk.model.api.BaseItemKind
  import timber.log.Timber
  import java.util.UUID
@@ -3390,7 +3890,7 @@ index d02ba9073c7598d55f4a7e95e94217708ec95abc..18679bfe5aa41c48161741d572fec401
  import javax.inject.Inject
  
  @HiltViewModel
-@@ -70,11 +83,14 @@ class HomeViewModel
+@@ -70,216 +82,223 @@ class HomeViewModel
          private val userPreferencesService: UserPreferencesService,
          private val mediaManagementService: MediaManagementService,
          private val latestNextUpService: LatestNextUpService,
@@ -3400,86 +3900,190 @@ index d02ba9073c7598d55f4a7e95e94217708ec95abc..18679bfe5aa41c48161741d572fec401
          private val _state = MutableStateFlow(HomeState.EMPTY)
          val state: StateFlow<HomeState> = _state
  
++        // The coordinator runs on Main; network reads and row assembly run on IO.
          private var dataLoadingJob: Job? = null
-+        private var homeIdentity: Pair<String, UUID>? = null
++        private var backdropJob: Job? = null
++        private var requestedOwner: WatchSession? = null
++        private var requestedDto: ServerUserConfig? = null
++        private var lastSettings: HomePageResolvedSettings? = null
  
          init {
              datePlayedService.invalidateAll()
-@@ -144,19 +160,57 @@ class HomeViewModel
-             userDto: ServerUserConfig,
-             settings: HomePageResolvedSettings,
-         ) {
-+            val diagStart = DragonDiagnostics.begin()
-             Timber.i("Starting loadHomeRows")
-             try {
-+                val snapshot = serverRepository.current.value ?: return
-+                if (snapshot.user.id != userDto.id) return
-+                val token = snapshot.user.accessToken?.takeIf { it.isNotBlank() } ?: return
-+                val identity = snapshot.server.id.toString() to userDto.id
-+                if (homeIdentity != identity) {
-+                    _state.value = HomeState.EMPTY
-+                    DragonDiagnostics.setHomeSource(HssStatus.NOT_CHECKED)
-+                    homeIdentity = identity
-+                }
-                 val preferences = userPreferencesService.getCurrent()
-                 val prefs = preferences.appPreferences.homePagePreferences
+-            serverRepository.currentUserDtoFlow
+-                .combinePair(homeSettingsService.currentSettings)
+-                .collectLatestIn(viewModelScope) { (userDto, settings) ->
+-                    Timber.v(
+-                        "Got new userDto & settings, userId=%s, settings?=%s",
+-                        userDto?.id,
+-                        settings != HomePageResolvedSettings.EMPTY,
+-                    )
+-//                    Timber.v("userDto=%s", userDto)
+-                    dataLoadingJob?.cancel()
+-                    if (userDto == null) {
+-                        Timber.d("UserDto is null")
+-                        _state.update { HomeState.EMPTY }
+-                        return@collectLatestIn
+-                    }
+-                    if (settings == HomePageResolvedSettings.EMPTY) {
+-                        Timber.d("Home settings are empty")
+-                        _state.update { HomeState.EMPTY }
+-                        return@collectLatestIn
+-                    }
+-                    if (userDto.id != settings.userId) {
+-                        Timber.d("User IDs don't match: %s vs %s", userDto?.id, settings.userId)
+-                        _state.update { HomeState.EMPTY }
+-                        return@collectLatestIn
+-                    }
+-                    if (state.value.settings.userId != settings.userId) {
+-                        Timber.d("User changed")
+-                        _state.update { HomeState.EMPTY }
+-                    }
+-                    dataLoadingJob =
+-                        viewModelScope.launchIO {
+-                            loadHomeRows(userDto, settings)
++            viewModelScope.launch {
++                combine(
++                    serverRepository.current,
++                    serverRepository.currentUserDtoFlow,
++                    homeSettingsService.currentSettings,
++                ) { current, dto, settings -> Triple(WatchSession.from(current), dto, settings) }
++                    .collect { (owner, dto, rawSettings) ->
++                        if (owner == null || dto == null || owner.userId != dto.id) {
++                            dataLoadingJob?.cancel()
++                            cancelHomeBackdrop()
++                            requestedOwner = null
++                            requestedDto = null
++                            lastSettings = null
++                            _state.value = HomeState.EMPTY
++                            return@collect
+                         }
+-                }
+-        }
+-
+-        fun init() {
+-            viewModelScope.launchIO {
+-                Timber.d("init HomeViewModel")
+-                serverRepository.currentUserDto?.let { userDto ->
+-                    if (dataLoadingJob?.isActive == false) {
+-                        val settings =
+-                            homeSettingsService.currentSettings.first { it != HomePageResolvedSettings.EMPTY }
+-                        if (userDto.id == settings.userId) {
+-                            dataLoadingJob =
+-                                viewModelScope.launchIO {
+-                                    loadHomeRows(userDto, settings)
+-                                }
+-                        } else {
+-                            Timber.d(
+-                                "Init user IDs don't match: %s vs %s",
+-                                userDto.id,
+-                                settings.userId,
+-                            )
++                        val settings = homeSettingsService.settingsFor(owner, rawSettings)
++                        val ownerChanged = owner != requestedOwner
++                        val dtoChanged = dto != requestedDto
++                        val needsSettingsRefresh = settings != null && settings != lastSettings &&
++                            (lastSettings != null || state.value.loadingState is LoadingState.Error) &&
++                            !state.value.fromHss
++                        if (ownerChanged) {
++                            dataLoadingJob?.cancel()
++                            cancelHomeBackdrop()
++                            _state.value = HomeState.EMPTY
++                            DragonDiagnostics.setHomeSource(HssStatus.NOT_CHECKED)
++                            DragonDiagnostics.resetHomeTiming()
++                            lastSettings = null
+                         }
+-                    } else {
+-                        Timber.v("Data loading job is active")
++                        requestedOwner = owner
++                        requestedDto = dto
++                        if (settings != null) lastSettings = settings
++                        if (ownerChanged || dtoChanged || needsSettingsRefresh) beginLoad(owner, dto)
+                     }
+-                }
+             }
+         }
  
-+                // Use the active Jellyfin profile, not Bonfire's master account.
-+                val (hss, filter) = coroutineScope {
-+                    val filters = async {
-+                        WatchSession.from(snapshot)?.let { dragonWatchService.homeFilter(it) } ?: WatchHomeFilter()
-+                    }
-+                    val result = dragonHssHome.load(
-+                        HssSession(snapshot.server.url, userDto.id, token),
-+                        Locale.getDefault().toLanguageTag(), prefs.maxItemsPerRow,
-+                    )
-+                    if (result.rows.isEmpty()) {
-+                        filters.cancel()
-+                        result to WatchHomeFilter()
-+                    } else result to filters.await()
-+                }
-+                currentCoroutineContext().ensureActive()
-+                if (serverRepository.current.value != snapshot) return
-+                DragonDiagnostics.setHomeSource(hss.status)
-+                if (hss.rows.isNotEmpty()) {
-+                    val filtered = hss.rows.map { row ->
-+                        row.copy(items = row.items.filterNot { watchFilteredHomeItem(it, row.rowType, filter) })
-+                    }.filter { it.items.isNotEmpty() }
-+                    _state.value = HomeState(LoadingState.Success, LoadingState.Success, filtered, settings, fromHss = true)
-+                    DragonDiagnostics.finish(DragonDiagnostics.Stage.HOME, diagStart)
-+                    return
-+                }
+-        suspend fun loadHomeRows(
+-            userDto: ServerUserConfig,
+-            settings: HomePageResolvedSettings,
+-        ) {
+-            Timber.i("Starting loadHomeRows")
+-            try {
+-                val preferences = userPreferencesService.getCurrent()
+-                val prefs = preferences.appPreferences.homePagePreferences
++        private fun beginLoad(owner: WatchSession, dto: ServerUserConfig, retrySettings: Boolean = false) {
++            dataLoadingJob?.cancel()
++            dataLoadingJob = viewModelScope.launchIO { loadHomeRows(owner, dto, retrySettings) }
++        }
+ 
+-                val libraries =
+-                    navDrawerService.getAllUserLibraries(userDto.id, userDto.tvAccess)
++        fun init() = requestRefresh(force = false)
 +
-                 val libraries =
-                     navDrawerService.getAllUserLibraries(userDto.id, userDto.tvAccess)
-+                currentCoroutineContext().ensureActive()
-+                if (serverRepository.current.value != snapshot) return
++        fun retry() = requestRefresh(force = true)
++
++        private fun requestRefresh(force: Boolean) {
++            viewModelScope.launch {
++                val owner = WatchSession.from(serverRepository.current.value) ?: return@launch
++                val dto = serverRepository.currentUserDto ?: return@launch
++                if (owner != requestedOwner || dto.id != owner.userId) return@launch
++                if (force || dataLoadingJob?.isActive != true) beginLoad(owner, dto, retrySettings = force)
++            }
++        }
  
-                 val state = state.value
+-                val state = state.value
++        private suspend fun ensureOwner(owner: WatchSession) {
++            currentCoroutineContext().ensureActive()
++            if (WatchSession.from(serverRepository.current.value) != owner) {
++                throw CancellationException("Session changed")
++            }
++        }
  
-                 // Refreshing if a load has already occurred and the rows haven't significantly changed
-                 val refresh =
+-                // Refreshing if a load has already occurred and the rows haven't significantly changed
+-                val refresh =
 -                    state.loadingState == LoadingState.Success && state.settings == settings
-+                    state.loadingState == LoadingState.Success && state.settings == settings && !state.fromHss
-                 Timber.v(
-                     "refresh=%s, state.loadingState=%s, %s rows",
-                     refresh,
-@@ -168,6 +222,7 @@ class HomeViewModel
-                         loadingState = if (refresh) LoadingState.Success else LoadingState.Loading,
+-                Timber.v(
+-                    "refresh=%s, state.loadingState=%s, %s rows",
+-                    refresh,
+-                    state.loadingState,
+-                    settings.rows.size,
+-                )
++        private suspend fun loadHomeRows(owner: WatchSession, userDto: ServerUserConfig, retrySettings: Boolean) {
++            val diagStart = DragonDiagnostics.begin()
++            var firstReported = false
++            fun reportFirst(rows: List<HomeRowLoadingState>) {
++                if (!firstReported && rows.any { it.hasCards() }) {
++                    firstReported = true
++                    DragonDiagnostics.finish(DragonDiagnostics.Stage.HOME_FIRST_ROW, diagStart)
++                }
++            }
++            Timber.i("Starting loadHomeRows")
++            try {
++                ensureOwner(owner)
++                DragonDiagnostics.resetHomeTiming()
++                val initial = state.value
++                val retainRows = initial.loadingState == LoadingState.Success && initial.homeRows.any { it.hasCards() }
+                 _state.update {
+                     it.copy(
+-                        loadingState = if (refresh) LoadingState.Success else LoadingState.Loading,
++                        loadingState = if (retainRows) LoadingState.Success else LoadingState.Loading,
                          refreshState = LoadingState.Loading,
-                         settings = settings,
-+                        fromHss = false,
-                         homeRows =
-                             if (refresh) {
-                                 it.homeRows
-@@ -179,99 +234,109 @@ class HomeViewModel
+-                        settings = settings,
+-                        homeRows =
+-                            if (refresh) {
+-                                it.homeRows
+-                            } else {
+-                                List(settings.rows.size) {
+-                                    HomeRowLoadingState.Pending(EmptyStringProvider)
+-                                }
+-                            },
                      )
                  }
++                val prefs = userPreferencesService.getCurrent().appPreferences.homePagePreferences
++                ensureOwner(owner)
  
 -                val semaphore = Semaphore(4)
-+                coroutineScope {
-+                    val semaphore = Semaphore(4)
- 
+-
 -                val deferred =
 -                    settings.rows
 -                        .map { row ->
@@ -3509,60 +4113,60 @@ index d02ba9073c7598d55f4a7e95e94217708ec95abc..18679bfe5aa41c48161741d572fec401
 -                                                "Error %s on row %s",
 -                                                ex.status,
 -                                                row,
-+                    val deferred =
-+                        settings.rows
-+                            .map { row ->
-+                                async(WholphinDispatchers.IO) {
-+                                    semaphore.withPermit {
-+                                        Timber.v("Fetching row: %s", row)
-+                                        try {
-+                                            homeDataService.fetchDataForRow(
-+                                                row = row.config,
-+                                                scope = viewModelScope,
-+                                                prefs = prefs,
-+                                                userDto = userDto,
-+                                                libraries = libraries,
-+                                                limit = prefs.maxItemsPerRow,
-+                                                isRefresh = refresh,
-                                             )
-+                                        } catch (ex: CancellationException) {
-+                                            throw ex
-+                                        } catch (ex: InvalidStatusException) {
-+                                            if (ex.status == 404) {
-+                                                Timber.w(ex, "404 on row %s", row)
-+                                                HomeRowLoadingState.Success(
-+                                                    row.title,
-+                                                    emptyList(),
-+                                                )
-+                                            } else {
-+                                                Timber.e(
-+                                                    ex,
-+                                                    "Error %s on row %s",
-+                                                    ex.status,
-+                                                    row,
-+                                                )
-+                                                HomeRowLoadingState.Error(
-+                                                    row.title,
-+                                                    exception = ex,
-+                                                )
-+                                            }
-+                                        } catch (ex: Exception) {
-+                                            Timber.e(ex, "Error on row %s", row)
-                                             HomeRowLoadingState.Error(
-                                                 row.title,
-                                                 exception = ex,
-                                             )
-                                         }
+-                                            )
+-                                            HomeRowLoadingState.Error(
+-                                                row.title,
+-                                                exception = ex,
+-                                            )
+-                                        }
 -                                    } catch (ex: Exception) {
 -                                        Timber.e(ex, "Error on row %s", row)
 -                                        HomeRowLoadingState.Error(
 -                                            row.title,
 -                                            exception = ex,
 -                                        )
-                                     }
+-                                    }
++                // HSS does not depend on resolving the native fallback layout. The latter
++                // is loaded independently by UserSwitchListener and is awaited only if needed.
++                val (hss, filter) = coroutineScope {
++                    val filters = async { dragonWatchService.homeFilter(owner) }
++                    val result = dragonHssHome.load(
++                        HssSession(owner.server, userDto.id, owner.token),
++                        Locale.getDefault().toLanguageTag(), prefs.maxItemsPerRow,
++                        onProgress = { slots ->
++                            if (!retainRows) {
++                                val visible = slots.withWatchFilter(filters.await())
++                                ensureOwner(owner)
++                                if (visible.any { it.hasCards() }) {
++                                    _state.value = HomeState(
++                                        LoadingState.Success, LoadingState.Loading, visible,
++                                        homeSettingsService.settingsFor(owner) ?: HomePageResolvedSettings.EMPTY,
++                                        fromHss = true,
++                                    )
++                                    reportFirst(visible)
                                  }
                              }
 -                        }
++                        },
++                    )
++                    if (result.rows.isEmpty()) {
++                        filters.cancel()
++                        result to WatchHomeFilter()
++                    } else result to filters.await()
++                }
++                ensureOwner(owner)
++                DragonDiagnostics.setHomeSource(hss.status)
++                if (hss.rows.isNotEmpty()) {
++                    val visible = hss.slots.withWatchFilter(filter)
++                    _state.value = HomeState(
++                        LoadingState.Success, LoadingState.Success, visible,
++                        homeSettingsService.settingsFor(owner) ?: HomePageResolvedSettings.EMPTY,
++                        fromHss = true,
++                    )
++                    reportFirst(visible)
++                    DragonDiagnostics.finish(DragonDiagnostics.Stage.HOME, diagStart)
++                    return
++                }
  
 -                if (refresh) {
 -                    // Replace rows as they complete
@@ -3574,31 +4178,8 @@ index d02ba9073c7598d55f4a7e95e94217708ec95abc..18679bfe5aa41c48161741d572fec401
 -                                remaining
 -                                    .forEach { (rowIndex, deferred) ->
 -                                        deferred.onAwait { rowIndex to it }
-+                    if (refresh) {
-+                        // Replace rows as they complete
-+                        val remaining = deferred.withIndex().toMutableList()
-+                        while (remaining.isNotEmpty()) {
-+                            val (rowIndex, rowData) =
-+                                select {
-+                                    // "Return" the first remaining that is completed
-+                                    remaining
-+                                        .forEach { (rowIndex, deferred) ->
-+                                            deferred.onAwait { rowIndex to it }
-+                                        }
-+                                }
-+                            Timber.v("Got row data index=%s", rowIndex)
-+                            remaining.removeIf { it.index == rowIndex }
-+                            currentCoroutineContext().ensureActive()
-+                            if (serverRepository.current.value != snapshot) throw CancellationException("Session changed")
-+                            _state.update { state ->
-+                                val newRows =
-+                                    state.homeRows.toMutableList().apply {
-+                                        set(rowIndex, rowData)
-                                     }
-+                                state.copy(
-+                                    homeRows = newRows,
-+                                )
-                             }
+-                                    }
+-                            }
 -                        Timber.v("Got row data index=%s", rowIndex)
 -                        remaining.removeIf { it.index == rowIndex }
 -                        _state.update { state ->
@@ -3608,32 +4189,58 @@ index d02ba9073c7598d55f4a7e95e94217708ec95abc..18679bfe5aa41c48161741d572fec401
 -                                }
 -                            state.copy(
 -                                homeRows = newRows,
-+                        }
-+                        _state.update {
-+                            it.copy(
-+                                loadingState = LoadingState.Success,
-+                                refreshState = LoadingState.Success,
-+                            )
-+                        }
+-                            )
+-                        }
++                val settings = homeSettingsService.settingsFor(owner) ?: withTimeoutOrNull(12_000) {
++                    if (retrySettings) {
++                        val active = serverRepository.current.value ?: throw CancellationException("Session changed")
++                        ensureOwner(owner)
++                        homeSettingsService.loadCurrentSettings(active.user)
++                        homeSettingsService.settingsFor(owner)
 +                    } else {
-+                        val rows = deferred.awaitAll()
-+                        currentCoroutineContext().ensureActive()
-+                        if (serverRepository.current.value != snapshot) throw CancellationException("Session changed")
-+                        Timber.v("Got all rows")
-+                        _state.update {
-+                            it.copy(
-+                                loadingState = LoadingState.Success,
-+                                refreshState = LoadingState.Success,
-+                                homeRows = rows,
-                             )
-                         }
--                    }
++                        homeSettingsService.currentSettings.first { homeSettingsService.settingsFor(owner, it) != null }
+                     }
 -                    _state.update {
 -                        it.copy(
 -                            loadingState = LoadingState.Success,
 -                            refreshState = LoadingState.Success,
 -                        )
--                    }
++                } ?: throw IllegalStateException("Native home settings unavailable")
++                ensureOwner(owner)
++                val libraries = withTimeoutOrNull(12_000) {
++                    navDrawerService.getAllUserLibraries(userDto.id, userDto.tvAccess)
++                } ?: throw IllegalStateException("Libraries unavailable")
++                ensureOwner(owner)
++
++                val refresh = retainRows && initial.settings == settings && !initial.fromHss &&
++                    initial.homeRows.size == settings.rows.size
++                val slots: MutableList<HomeRowLoadingState> = if (refresh) initial.homeRows.toMutableList()
++                    else settings.rows.map { HomeRowLoadingState.Pending(it.title) }.toMutableList()
++                if (!refresh && !retainRows) {
++                    _state.value = HomeState(LoadingState.Loading, LoadingState.Loading, slots.toList(), settings)
++                }
++                progressiveRows(settings.rows.size, load = { index ->
++                    val row = settings.rows[index]
++                    try {
++                        withTimeoutOrNull(12_000) {
++                            homeDataService.fetchDataForRow(
++                                row = row.config,
++                                scope = kotlinx.coroutines.CoroutineScope(currentCoroutineContext()),
++                                prefs = prefs,
++                                userDto = userDto,
++                                libraries = libraries,
++                                limit = prefs.maxItemsPerRow,
++                                isRefresh = refresh,
++                            )
++                        } ?: HomeRowLoadingState.Error(row.title, context.getString(R.string.dragon_home_row_error))
++                    } catch (ex: CancellationException) {
++                        throw ex
++                    } catch (ex: InvalidStatusException) {
++                        if (ex.status == 404) HomeRowLoadingState.Success(row.title, emptyList())
++                        else HomeRowLoadingState.Error(row.title, context.getString(R.string.dragon_home_row_error))
++                    } catch (_: Exception) {
++                        HomeRowLoadingState.Error(row.title, context.getString(R.string.dragon_home_row_error))
+                     }
 -                } else {
 -                    val rows = deferred.awaitAll()
 -                    Timber.v("Got all rows")
@@ -3643,26 +4250,123 @@ index d02ba9073c7598d55f4a7e95e94217708ec95abc..18679bfe5aa41c48161741d572fec401
 -                            refreshState = LoadingState.Success,
 -                            homeRows = rows,
 -                        )
++                }, onRow = { index, rowData ->
++                    ensureOwner(owner)
++                    slots[index] = rowData
++                    if (refresh || slots.any { it.hasCards() }) {
++                        val rows = slots.toList()
++                        _state.value = HomeState(LoadingState.Success, LoadingState.Loading, rows, settings)
++                        reportFirst(rows)
                      }
++                })
++                ensureOwner(owner)
++                val allRows = slots.toList()
++                if (allRows.isNotEmpty() && allRows.none { it.hasCards() } &&
++                    allRows.any { it is HomeRowLoadingState.Error }) {
++                    throw IllegalStateException("No home rows available")
                  }
+-                Timber.d("Home page load complete")
++                _state.value = HomeState(LoadingState.Success, LoadingState.Success, allRows, settings)
++                reportFirst(allRows)
 +                DragonDiagnostics.finish(DragonDiagnostics.Stage.HOME, diagStart)
-                 Timber.d("Home page load complete")
              } catch (ex: CancellationException) {
                  throw ex
-             } catch (ex: Exception) {
+-            } catch (ex: Exception) {
+-                Timber.e(ex, "Exception during home page loading")
++            } catch (_: Exception) {
++                if (WatchSession.from(serverRepository.current.value) != owner) return
++                currentCoroutineContext().ensureActive()
 +                DragonDiagnostics.finish(DragonDiagnostics.Stage.HOME, diagStart, false)
-                 Timber.e(ex, "Exception during home page loading")
++                val error = LoadingState.Error(context.getString(R.string.dragon_home_load_error))
                  if (state.value.loadingState == LoadingState.Success) {
-                     showToast(context, "Error refreshing home: ${ex.localizedMessage}")
-@@ -305,6 +370,7 @@ class HomeViewModel
+-                    showToast(context, "Error refreshing home: ${ex.localizedMessage}")
+-                    _state.update { it.copy(refreshState = LoadingState.Error(ex)) }
++                    _state.update { it.copy(refreshState = error) }
+                 } else {
+-                    _state.update {
+-                        it.copy(loadingState = LoadingState.Error(ex))
+-                    }
++                    _state.update { it.copy(loadingState = error, refreshState = error) }
+                 }
+             }
+         }
+@@ -290,7 +309,7 @@ class HomeViewModel
+         ) = viewModelScope.launch(ExceptionHandler() + WholphinDispatchers.IO) {
+             favoriteWatchManager.setWatched(itemId, played)
+             withContext(WholphinDispatchers.Main) {
+-                init()
++                retry()
+             }
+         }
+ 
+@@ -300,36 +319,41 @@ class HomeViewModel
+         ) = viewModelScope.launch(ExceptionHandler() + WholphinDispatchers.IO) {
+             favoriteWatchManager.setFavorite(itemId, favorite)
+             withContext(WholphinDispatchers.Main) {
+-                init()
++                retry()
+             }
          }
  
          fun updateBackdrop(item: BaseItem) {
+-            viewModelScope.launchIO {
++            backdropJob?.cancel()
 +            if (item.isDragonStudioGroup()) return
-             viewModelScope.launchIO {
++            val owner = requestedOwner ?: return
++            backdropJob = viewModelScope.launchIO {
++                // A quick D-pad sweep should not start a palette/image read for every card.
++                kotlinx.coroutines.delay(180)
++                ensureOwner(owner)
                  backdropService.submit(item)
              }
-@@ -359,6 +425,7 @@ data class HomeState(
+         }
+ 
++        fun cancelHomeBackdrop() {
++            backdropJob?.cancel()
++            backdropJob = null
++        }
++
+         fun deleteItem(
+             position: RowColumn,
+             item: BaseItem,
+         ) {
++            val owner = WatchSession.from(serverRepository.current.value) ?: return
+             deleteItem(context, mediaManagementService, item) {
+                 viewModelScope.launchDefault {
+-                    val row = state.value.homeRows.getOrNull(position.row)
+-                    if (row is HomeRowLoadingState.Success) {
+-                        _state.update {
+-                            val newRow =
+-                                row.items.toMutableList().apply {
+-                                    removeAt(position.column)
+-                                }
+-                            it.copy(
+-                                homeRows =
+-                                    it.homeRows.toMutableList().apply {
+-                                        set(position.row, row.copy(items = newRow))
+-                                    },
+-                            )
+-                        }
++                    if (WatchSession.from(serverRepository.current.value) != owner) return@launchDefault
++                    _state.update { current ->
++                        current.copy(homeRows = current.homeRows.map { row ->
++                            if (row is HomeRowLoadingState.Success)
++                                row.copy(items = row.items.filterNot { it?.id == item.id })
++                            else row
++                        })
+                     }
+                 }
+             }
+@@ -345,7 +369,7 @@ class HomeViewModel
+                 viewModelScope.launchDefault {
+                     serverRepository.currentUser?.id?.let { userId ->
+                         latestNextUpService.removeFromNextUp(userId, item)
+-                        init()
++                        retry()
+                     }
+                 }
+             } else {
+@@ -359,6 +383,7 @@ data class HomeState(
      val refreshState: LoadingState,
      val homeRows: List<HomeRowLoadingState>,
      val settings: HomePageResolvedSettings,
@@ -4424,8 +5128,473 @@ index 0cca40c853c760cf8e9e0a2a6784cf9312913370..93e00b602e3fd35f9006b64d47e86fd7
  internal val DrawerIconSize = 24.dp
  internal val DrawerIconPadding = (ListItemDefaults.IconSize - DrawerIconSize) / 2
  internal val DrawerAnimationStiffness = Spring.StiffnessMedium
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/preferences/NavDrawerPreference.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/preferences/NavDrawerPreference.kt
+index 7deeb95c5cc91fe941c50a76ff72f2ee3c02413b..84c0b502a35d9fc690515a024df439caf0337377 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/ui/preferences/NavDrawerPreference.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/ui/preferences/NavDrawerPreference.kt
+@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.heightIn
+ import androidx.compose.foundation.layout.padding
+@@ -16,9 +18,8 @@ import androidx.compose.foundation.layout.wrapContentWidth
+ import androidx.compose.foundation.lazy.LazyColumn
+ import androidx.compose.foundation.lazy.itemsIndexed
+ import androidx.compose.foundation.lazy.rememberLazyListState
+-import androidx.compose.foundation.relocation.BringIntoViewRequester
+-import androidx.compose.foundation.relocation.bringIntoViewRequester
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.collectAsState
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateOf
+@@ -28,6 +29,10 @@ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.focus.FocusRequester
++import androidx.compose.ui.focus.focusRequester
++import androidx.compose.ui.semantics.contentDescription
++import androidx.compose.ui.semantics.semantics
+ import androidx.compose.ui.text.style.TextAlign
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
+@@ -39,6 +44,8 @@ import androidx.tv.material3.MaterialTheme
+ import androidx.tv.material3.Switch
+ import androidx.tv.material3.Text
+ import com.github.damontecres.wholphin.R
++import com.github.damontecres.wholphin.dragon.WatchSession
++import com.github.damontecres.wholphin.ui.tryRequestFocus
+ import com.github.damontecres.wholphin.data.ServerPreferencesDao
+ import com.github.damontecres.wholphin.data.ServerRepository
+ import com.github.damontecres.wholphin.data.model.NavDrawerPinnedItem
+@@ -61,6 +68,12 @@ import com.github.damontecres.wholphin.util.WholphinDispatchers
+ import dagger.hilt.android.lifecycle.HiltViewModel
+ import dagger.hilt.android.qualifiers.ApplicationContext
+ import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.currentCoroutineContext
++import kotlinx.coroutines.ensureActive
++import kotlinx.coroutines.flow.first
++import kotlinx.coroutines.withTimeoutOrNull
+ import kotlinx.coroutines.flow.firstOrNull
+ import kotlinx.coroutines.flow.update
+ import kotlinx.coroutines.launch
+@@ -85,23 +98,24 @@ data class NavDrawerPin(
+     }
+ }
+ 
+-private fun <T> List<T>.move(
+-    direction: MoveDirection,
+-    index: Int,
+-): List<T> =
+-    toMutableList().apply {
+-        if (direction == MoveDirection.DOWN) {
+-            val down = this[index]
+-            val up = this[index + 1]
+-            set(index, up)
+-            set(index + 1, down)
+-        } else {
+-            val up = this[index]
+-            val down = this[index - 1]
+-            set(index - 1, up)
+-            set(index, down)
+-        }
++internal fun <T> moveMenuEntry(items: List<T>, index: Int, step: Int): List<T> {
++    val target = index + step
++    if (step !in listOf(-1, 1) || index !in items.indices || target !in items.indices) return items
++    return items.toMutableList().apply {
++        val value = this[index]
++        this[index] = this[target]
++        this[target] = value
+     }
++}
++
++data class DragonMenuEditorState(
++    val items: List<NavDrawerPin> = emptyList(),
++    val loading: Boolean = true,
++    val loaded: Boolean = false,
++    val saving: Boolean = false,
++    val saved: Boolean = false,
++    val error: Int? = null,
++)
+ 
+ @Composable
+ fun NavDrawerPreference(
+@@ -111,98 +125,113 @@ fun NavDrawerPreference(
+     interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
+     viewModel: NavDrawerPreferencesViewModel = hiltViewModel(),
+ ) {
+-    val items by viewModel.state.collectAsState()
++    val editor by viewModel.state.collectAsState()
+     var showDialog by remember { mutableStateOf(false) }
+     ClickPreference(
+         title = title,
+         summary = summary,
+-        onClick = { showDialog = true },
++        onClick = {
++            viewModel.open()
++            showDialog = true
++        },
+         interactionSource = interactionSource,
+         modifier = modifier,
+     )
+     if (showDialog) {
++        LaunchedEffect(editor.saved) {
++            if (editor.saved) showDialog = false
++        }
+         NavDrawerPreferenceDialog(
+-            items = items,
++            editor = editor,
+             onDismissRequest = {
+-                viewModel.save()
+-                showDialog = false
+-            },
+-            onClick = { index ->
+-                val newItems =
+-                    items.toMutableList().apply {
+-                        set(index, items[index].let { it.copy(pinned = !it.pinned) })
+-                    }
+-                viewModel.update(newItems)
+-            },
+-            onMoveUp = { index ->
+-                viewModel.update(items.move(MoveDirection.UP, index))
+-            },
+-            onMoveDown = { index ->
+-                viewModel.update(items.move(MoveDirection.DOWN, index))
++                if (!editor.saving) {
++                    viewModel.discard()
++                    showDialog = false
++                }
+             },
++            onClick = viewModel::toggle,
++            onMoveUp = { viewModel.move(it, -1) },
++            onMoveDown = { viewModel.move(it, 1) },
++            onPinAll = viewModel::pinAll,
++            onRetry = viewModel::open,
++            onSave = viewModel::save,
+         )
+     }
+ }
+ 
+ @Composable
+ fun NavDrawerPreferenceDialog(
+-    items: List<NavDrawerPin>,
++    editor: DragonMenuEditorState,
+     onDismissRequest: () -> Unit,
+     onClick: (Int) -> Unit,
+     onMoveUp: (Int) -> Unit,
+     onMoveDown: (Int) -> Unit,
++    onPinAll: () -> Unit,
++    onRetry: () -> Unit,
++    onSave: () -> Unit,
+ ) {
+     val scope = rememberCoroutineScope()
+-    val bringIntoViewRequesters = remember { List(items.size) { BringIntoViewRequester() } }
+-    BasicDialog(
+-        onDismissRequest = onDismissRequest,
+-        elevation = 3.dp,
+-    ) {
+-        Column(
+-            modifier =
+-                Modifier
+-                    .padding(16.dp),
+-        ) {
++    val listState = rememberLazyListState()
++    val initialFocus = remember { FocusRequester() }
++    val cancelFocus = remember { FocusRequester() }
++    BasicDialog(onDismissRequest = onDismissRequest, elevation = 3.dp) {
++        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+             Text(
+                 text = stringResource(R.string.nav_drawer_pins),
+                 style = MaterialTheme.typography.titleLarge,
+                 color = MaterialTheme.colorScheme.onSurface,
+-                modifier = Modifier.padding(bottom = 8.dp),
+             )
+-            val listState = rememberLazyListState()
+-
+-            fun ensureVisible(index: Int) {
+-                val idx = index.coerceIn(items.indices)
+-                scope.launch {
+-                    bringIntoViewRequesters[idx].bringIntoView()
++            Text(stringResource(R.string.dragon_menu_intro), style = MaterialTheme.typography.bodyMedium)
++            if (editor.loading) Text(stringResource(R.string.dragon_menu_loading))
++            editor.error?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
++            if (!editor.loaded && !editor.loading) {
++                Button(onClick = onRetry, modifier = Modifier.focusRequester(initialFocus)) {
++                    Text(stringResource(R.string.dragon_retry))
+                 }
+             }
+-            LazyColumn(
+-                state = listState,
+-                verticalArrangement = Arrangement.spacedBy(0.dp),
+-            ) {
+-                itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
+-                    NavDrawerPreferenceListItem(
+-                        title = item.title,
+-                        pinned = item.pinned,
+-                        moveUpAllowed = index > 0,
+-                        moveDownAllowed = index < items.lastIndex,
+-                        onClick = { onClick.invoke(index) },
+-                        onMoveUp = {
+-                            onMoveUp.invoke(index)
+-                            ensureVisible(index - 1)
+-                        },
+-                        onMoveDown = {
+-                            onMoveDown.invoke(index)
+-                            ensureVisible(index + 1)
+-                        },
+-                        modifier =
+-                            Modifier
+-                                .animateItem()
+-                                .bringIntoViewRequester(bringIntoViewRequesters[index]),
+-                    )
++            if (editor.loaded) {
++                if (editor.items.isEmpty()) Text(stringResource(R.string.dragon_menu_empty))
++                LazyColumn(
++                    state = listState,
++                    modifier = Modifier.heightIn(max = 280.dp).fillMaxWidth(),
++                    verticalArrangement = Arrangement.spacedBy(2.dp),
++                ) {
++                    itemsIndexed(editor.items, key = { _, item -> item.id }) { index, item ->
++                        NavDrawerPreferenceListItem(
++                            title = item.title,
++                            pinned = item.pinned,
++                            moveUpAllowed = index > 0 && !editor.saving,
++                            moveDownAllowed = index < editor.items.lastIndex && !editor.saving,
++                            onClick = { if (!editor.saving) onClick(index) },
++                            onMoveUp = {
++                                onMoveUp(index)
++                                scope.launch { listState.animateScrollToItem(index - 1) }
++                            },
++                            onMoveDown = {
++                                onMoveDown(index)
++                                scope.launch { listState.animateScrollToItem(index + 1) }
++                            },
++                            modifier = Modifier.animateItem(),
++                        )
++                    }
+                 }
+             }
++            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
++                Button(
++                    onClick = onDismissRequest,
++                    enabled = !editor.saving,
++                    modifier = Modifier.focusRequester(cancelFocus),
++                ) { Text(stringResource(R.string.dragon_menu_cancel)) }
++                if (editor.loaded) {
++                    Button(onClick = onPinAll, enabled = !editor.saving && editor.items.any { !it.pinned }) {
++                        Text(stringResource(R.string.dragon_menu_reset))
++                    }
++                    Button(onClick = onSave, enabled = !editor.saving) {
++                        Text(stringResource(R.string.dragon_menu_save))
++                    }
++                }
++            }
++            LaunchedEffect(Unit) { cancelFocus.tryRequestFocus() }
+         }
+     }
+ }
+@@ -251,8 +280,8 @@ fun NavDrawerPreferenceListItem(
+                 horizontalArrangement = Arrangement.spacedBy(4.dp),
+                 modifier = Modifier.wrapContentWidth(),
+             ) {
+-                MoveButton(R.string.fa_caret_up, moveUpAllowed, onMoveUp)
+-                MoveButton(R.string.fa_caret_down, moveDownAllowed, onMoveDown)
++                MoveButton(R.string.fa_caret_up, moveUpAllowed, onMoveUp, R.string.dragon_menu_move_up)
++                MoveButton(R.string.fa_caret_down, moveDownAllowed, onMoveDown, R.string.dragon_menu_move_down)
+             }
+         }
+     }
+@@ -263,18 +292,22 @@ fun MoveButton(
+     @StringRes icon: Int,
+     enabled: Boolean,
+     onClick: () -> Unit,
+-) = Button(
+-    onClick = onClick,
+-    enabled = enabled,
+-    modifier = Modifier.size(32.dp),
++    @StringRes label: Int = if (icon == R.string.fa_caret_up) R.string.dragon_menu_move_up else R.string.dragon_menu_move_down,
+ ) {
+-    Text(
+-        text = stringResource(icon),
+-        fontSize = 16.sp,
+-        fontFamily = FontAwesome,
+-        textAlign = TextAlign.Center,
+-        modifier = Modifier.fillMaxWidth(),
+-    )
++    val description = stringResource(label)
++    Button(
++        onClick = onClick,
++        enabled = enabled,
++        modifier = Modifier.size(40.dp).semantics { contentDescription = description },
++    ) {
++        Text(
++            text = stringResource(icon),
++            fontSize = 16.sp,
++            fontFamily = FontAwesome,
++            textAlign = TextAlign.Center,
++            modifier = Modifier.fillMaxWidth(),
++        )
++    }
+ }
+ 
+ @PreviewTvSpec
+@@ -306,70 +339,92 @@ class NavDrawerPreferencesViewModel
+         private val serverPreferencesDao: ServerPreferencesDao,
+         private val seerrServerRepository: SeerrServerRepository,
+     ) : ViewModel() {
+-        val state = MutableStateFlow<List<NavDrawerPin>>(listOf())
++        val state = MutableStateFlow(DragonMenuEditorState())
++        @Volatile private var owner: WatchSession? = null
++        private var task: Job? = null
+ 
+-        init {
+-            viewModelScope.launchDefault {
+-                val state = navDrawerService.state.value
+-                val user = serverRepository.currentUser
+-                val seerr = seerrServerRepository.active.firstOrNull()
+-                if (user == null || seerr == null) {
+-                    return@launchDefault
+-                }
+-                val navDrawerPins =
+-                    withContext(WholphinDispatchers.IO) {
+-                        serverPreferencesDao
+-                            .getNavDrawerPinnedItems(user)
+-                            .associateBy { it.itemId }
+-                    }
+-                val allItems = state.let { it.items + it.moreItems }
+-                val pins =
+-                    allItems
+-                        .sortedBy {
+-                            navDrawerPins[it.id]?.order?.takeIf { it >= 0 } ?: Int.MAX_VALUE
+-                        }.mapNotNull {
+-                            if (!seerr && it is NavDrawerItem.Discover) {
+-                                null
+-                            } else {
+-                                // Assume pinned if unknown
+-                                val pinned = navDrawerPins[it.id]?.type ?: NavPinType.PINNED
+-                                NavDrawerPin(
+-                                    it.id,
+-                                    it.name(context),
+-                                    pinned == NavPinType.PINNED,
+-                                    it,
+-                                )
+-                            }
++        fun open() {
++            if (state.value.saving) return
++            task?.cancel()
++            val active = serverRepository.current.value
++            val session = WatchSession.from(active)
++            owner = session
++            state.value = DragonMenuEditorState()
++            if (active == null || session == null) {
++                state.value = DragonMenuEditorState(loading = false, error = R.string.dragon_menu_error)
++                return
++            }
++            task = viewModelScope.launchIO {
++                try {
++                    // Wait for this profile's own library list rather than capturing the
++                    // possibly empty state when the Settings page was created.
++                    val nav = withTimeoutOrNull(7_000) {
++                        navDrawerService.state.first {
++                            navDrawerService.hasLoadedMenu(session, it)
+                         }
+-                this@NavDrawerPreferencesViewModel.state.value = pins
++                    } ?: throw IllegalStateException("Menu not loaded")
++                    val preferences = serverPreferencesDao.getNavDrawerPinnedItems(active.user).associateBy { it.itemId }
++                    currentCoroutineContext().ensureActive()
++                    if (WatchSession.from(serverRepository.current.value) != session || owner != session) return@launchIO
++                    val ordered = (nav.items + nav.moreItems).distinctBy { it.id }.sortedBy {
++                        preferences[it.id]?.order?.takeIf { order -> order >= 0 } ?: Int.MAX_VALUE
++                    }
++                    val items = ordered.map {
++                        NavDrawerPin(it.id, it.name(context), preferences[it.id]?.type != NavPinType.UNPINNED, it)
++                    }
++                    state.value = DragonMenuEditorState(items = items, loading = false, loaded = true)
++                } catch (e: CancellationException) { throw e }
++                catch (_: Exception) {
++                    if (owner == session) state.value = DragonMenuEditorState(loading = false, error = R.string.dragon_menu_error)
++                }
++            }
++        }
++
++        fun discard() {
++            if (state.value.saving) return
++            task?.cancel()
++            owner = null
++            state.value = DragonMenuEditorState()
++        }
++
++        fun toggle(index: Int) = edit { items ->
++            if (index !in items.indices) items else items.toMutableList().apply {
++                this[index] = this[index].copy(pinned = !this[index].pinned)
+             }
+         }
+ 
+-        fun update(items: List<NavDrawerPin>) {
+-            state.update { items }
++        fun move(index: Int, step: Int) = edit { moveMenuEntry(it, index, step) }
++
++        fun pinAll() = edit { items -> items.map { it.copy(pinned = true) } }
++
++        private fun edit(change: (List<NavDrawerPin>) -> List<NavDrawerPin>) {
++            state.update { if (!it.loaded || it.saving) it else it.copy(items = change(it.items), error = null) }
+         }
+ 
+         fun save() {
+-            viewModelScope.launchIO(ExceptionHandler(true)) {
+-                serverRepository.currentUser?.let { user ->
+-                    serverRepository.currentUserDto?.let { userDto ->
+-                        if (user.id == userDto.id) {
+-                            val toSave =
+-                                state.value.mapIndexed { index, item ->
+-                                    NavDrawerPinnedItem(
+-                                        user.rowId,
+-                                        item.id,
+-                                        if (item.pinned) NavPinType.PINNED else NavPinType.UNPINNED,
+-                                        index,
+-                                    )
+-                                }
+-                            serverPreferencesDao.saveNavDrawerPinnedItems(*toSave.toTypedArray())
+-                            val discoverActive = seerrServerRepository.active.firstOrNull() == true
+-                            navDrawerService.updateNavDrawer(user, userDto, discoverActive)
+-                        } else {
+-                            throw IllegalStateException("User IDs do not match")
+-                        }
++            val session = owner ?: return
++            val active = serverRepository.current.value ?: return
++            if (WatchSession.from(active) != session || !state.value.loaded || state.value.saving) return
++            val draft = state.value.items.toList()
++            state.update { it.copy(saving = true, error = null) }
++            task = viewModelScope.launchIO {
++                try {
++                    val pins = draft.mapIndexed { index, item ->
++                        NavDrawerPinnedItem(
++                            active.user.rowId, item.id,
++                            if (item.pinned) NavPinType.PINNED else NavPinType.UNPINNED, index,
++                        )
+                     }
++                    currentCoroutineContext().ensureActive()
++                    if (WatchSession.from(serverRepository.current.value) != session) throw CancellationException("Session changed")
++                    serverPreferencesDao.saveNavDrawerPinnedItems(*pins.toTypedArray())
++                    navDrawerService.applySavedMenu(session, pins)
++                    if (owner == session) state.update { it.copy(saving = false, saved = true) }
++                } catch (e: CancellationException) {
++                    if (owner == session) state.update { it.copy(saving = false) }
++                    throw e
++                } catch (_: Exception) {
++                    if (owner == session) state.update { it.copy(saving = false, error = R.string.dragon_menu_save_error) }
+                 }
+             }
+         }
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/preferences/PreferencesContent.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/preferences/PreferencesContent.kt
-index e30484a4cdfce4f6a95e1507ad93af5aa22477ee..5a160d6118980588b01874458f52a908de7dc59b 100644
+index e30484a4cdfce4f6a95e1507ad93af5aa22477ee..c61cf1d986820fc7a93c3ec30547fd8f3d656571 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/preferences/PreferencesContent.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/ui/preferences/PreferencesContent.kt
 @@ -41,12 +41,16 @@ import androidx.compose.ui.res.stringResource
@@ -4453,7 +5622,22 @@ index e30484a4cdfce4f6a95e1507ad93af5aa22477ee..5a160d6118980588b01874458f52a908
      val players by viewModel.externalPlayers.collectAsState()
      val serverSupported by viewModel.serverSupported.collectAsState()
      val serverVersionMessage =
-@@ -144,11 +149,6 @@ fun PreferencesContent(
+@@ -135,20 +140,17 @@ fun PreferencesContent(
+     }
+     var updateCache by remember { mutableStateOf(false) }
+     LaunchedEffect(updateCache) {
+-        val imageUsedMemory = context.imageLoader.memoryCache?.size ?: 0L
+-        val imageMaxMemory = context.imageLoader.memoryCache?.maxSize ?: 0L
+-        val imageDisk = context.imageLoader.diskCache?.size ?: 0L
+-        cacheUsage = CacheUsage(imageUsedMemory, imageMaxMemory, imageDisk)
++        cacheUsage = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
++            val imageUsedMemory = context.imageLoader.memoryCache?.size ?: 0L
++            val imageMaxMemory = context.imageLoader.memoryCache?.maxSize ?: 0L
++            val imageDisk = context.imageLoader.diskCache?.size ?: 0L
++            CacheUsage(imageUsedMemory, imageMaxMemory, imageDisk)
++        }
+         updateCache = false
+     }
  
      val updateState by updateVM.state.collectAsState()
      val release = updateState.release
@@ -4465,7 +5649,7 @@ index e30484a4cdfce4f6a95e1507ad93af5aa22477ee..5a160d6118980588b01874458f52a908
  
      val movementSounds = false
      val installedVersion = updateVM.currentVersion
-@@ -349,38 +349,21 @@ fun PreferencesContent(
+@@ -349,38 +351,21 @@ fun PreferencesContent(
                                      )
                                  }
  
@@ -4514,7 +5698,24 @@ index e30484a4cdfce4f6a95e1507ad93af5aa22477ee..5a160d6118980588b01874458f52a908
                                          interactionSource = interactionSource,
                                          modifier = focusModifier,
                                      )
-@@ -761,6 +744,38 @@ fun PreferencesContent(
+@@ -402,9 +387,13 @@ fun PreferencesContent(
+                                     ClickPreference(
+                                         title = stringResource(pref.title),
+                                         onClick = {
+-                                            SingletonImageLoader.get(context).let {
+-                                                it.memoryCache?.clear()
+-                                                it.diskCache?.clear()
++                                            scope.launch {
++                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
++                                                    SingletonImageLoader.get(context).let {
++                                                        it.memoryCache?.clear()
++                                                        it.diskCache?.clear()
++                                                    }
++                                                }
+                                                 updateCache = true
+                                             }
+                                         },
+@@ -761,6 +750,38 @@ fun PreferencesContent(
              },
          )
      }
@@ -5368,10 +6569,10 @@ index d3248935a4e51e4ed74a20ba727f31658a5ef7ca..4e291b0b95845bf8fb364d6342a1e041
      }
 diff --git a/app/src/main/res/values-fr/dragon_strings.xml b/app/src/main/res/values-fr/dragon_strings.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..8a8479b8c65196f1ee0106cfe97d3033067c20cb
+index 0000000000000000000000000000000000000000..68563365e24682a523ad2becd76cd644cdab7d78
 --- /dev/null
 +++ b/app/src/main/res/values-fr/dragon_strings.xml
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,106 @@
 +<resources>
 +    <string name="dragon_who_watches">Qui regarde ?</string>
 +    <string name="dragon_other_account">Changer de compte</string>
@@ -5462,6 +6663,21 @@ index 0000000000000000000000000000000000000000..8a8479b8c65196f1ee0106cfe97d3033
 +    <string name="dragon_control_last_played">Dernière lecture : %1$s</string>
 +    <string name="dragon_control_episodes">Épisodes vus : %1$d / %2$d · restants : %3$d</string>
 +    <string name="dragon_control_inherited">Masqué par une série ou une saison. Restaurez le parent dans Médias masqués.</string>
++    <string name="dragon_diag_home_first">Première rangée de l’accueil</string>
++    <string name="dragon_home_load_error">Impossible de charger l’accueil. Vérifiez la connexion et le serveur.</string>
++    <string name="dragon_home_row_error">Section indisponible.</string>
++    <string name="dragon_home_refresh_error">Actualisation impossible.</string>
++    <string name="dragon_home_empty">Aucun média à afficher.</string>
++    <string name="dragon_menu_intro">Les éléments épinglés apparaissent dans le menu. Les autres sont dans « Plus ». Profil, Accueil, Recherche et Paramètres restent accessibles.</string>
++    <string name="dragon_menu_save">Appliquer</string>
++    <string name="dragon_menu_cancel">Annuler</string>
++    <string name="dragon_menu_loading">Chargement des bibliothèques…</string>
++    <string name="dragon_menu_error">Impossible de charger le menu.</string>
++    <string name="dragon_menu_save_error">Impossible d’enregistrer le menu. Réessayez.</string>
++    <string name="dragon_menu_reset">Tout épingler</string>
++    <string name="dragon_menu_empty">Aucune bibliothèque ni entrée facultative disponible.</string>
++    <string name="dragon_menu_move_up">Déplacer vers le haut</string>
++    <string name="dragon_menu_move_down">Déplacer vers le bas</string>
 +</resources>
 diff --git a/app/src/main/res/values-fr/strings.xml b/app/src/main/res/values-fr/strings.xml
 index d3e770842454614abf98253d717cd0a0ac94f10d..d145c2348857c1998a6ede7a0b26fbef2a4c9008 100644
@@ -5502,10 +6718,10 @@ index d3e770842454614abf98253d717cd0a0ac94f10d..d145c2348857c1998a6ede7a0b26fbef
      <string name="discover_movies">Parcourir les films</string>
 diff --git a/app/src/main/res/values/dragon_strings.xml b/app/src/main/res/values/dragon_strings.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..496dbc21dd8c5299cac685f16c9d1062be54e25f
+index 0000000000000000000000000000000000000000..1fd52105453c5c167897ea3ce8fa891f77a0e3ed
 --- /dev/null
 +++ b/app/src/main/res/values/dragon_strings.xml
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,106 @@
 +<resources>
 +    <string name="dragon_who_watches">Who is watching?</string>
 +    <string name="dragon_other_account">Use another account</string>
@@ -5596,6 +6812,21 @@ index 0000000000000000000000000000000000000000..496dbc21dd8c5299cac685f16c9d1062
 +    <string name="dragon_control_last_played">Last played: %1$s</string>
 +    <string name="dragon_control_episodes">Episodes watched: %1$d / %2$d · remaining: %3$d</string>
 +    <string name="dragon_control_inherited">Hidden by a series or season. Restore its parent in Hidden media.</string>
++    <string name="dragon_diag_home_first">First home row</string>
++    <string name="dragon_home_load_error">Unable to load home. Check your connection and server.</string>
++    <string name="dragon_home_row_error">Section unavailable.</string>
++    <string name="dragon_home_refresh_error">Refresh failed.</string>
++    <string name="dragon_home_empty">No media to display.</string>
++    <string name="dragon_menu_intro">Pinned entries appear in the sidebar. Unpinned entries appear under More. Profile, Home, Search and Settings remain available.</string>
++    <string name="dragon_menu_save">Apply</string>
++    <string name="dragon_menu_cancel">Cancel</string>
++    <string name="dragon_menu_loading">Loading libraries…</string>
++    <string name="dragon_menu_error">Unable to load menu.</string>
++    <string name="dragon_menu_save_error">Unable to save menu. Try again.</string>
++    <string name="dragon_menu_reset">Pin all</string>
++    <string name="dragon_menu_empty">No libraries or optional entries available.</string>
++    <string name="dragon_menu_move_up">Move up</string>
++    <string name="dragon_menu_move_down">Move down</string>
 +</resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
 index cf49b425259b76cb9ab260c2bcf2f780ca006d4f..700163568932261484180b42554025cf4f99b139 100644
@@ -6240,6 +7471,134 @@ index 0000000000000000000000000000000000000000..3a70ed7878fa4fb4690246bc99d8c169
 +            contrast(scheme.border, scheme.surface) >= 3f)
 +    }
 +}
+diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonPerformanceTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonPerformanceTest.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..7b08af4fa0c3092821a9eb9ceb95cb2b70fcb15c
+--- /dev/null
++++ b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonPerformanceTest.kt
+@@ -0,0 +1,122 @@
++package com.github.damontecres.wholphin.dragon
++
++import com.github.damontecres.wholphin.data.model.NavDrawerPinnedItem
++import com.github.damontecres.wholphin.data.model.NavPinType
++import com.github.damontecres.wholphin.services.orderDrawerItems
++import com.github.damontecres.wholphin.ui.nav.Destination
++import com.github.damontecres.wholphin.ui.nav.NavDrawerItem
++import com.github.damontecres.wholphin.ui.nav.ServerNavDrawerItem
++import com.github.damontecres.wholphin.ui.preferences.moveMenuEntry
++import com.github.damontecres.wholphin.ui.util.StringStringProvider
++import com.github.damontecres.wholphin.data.model.BaseItem
++import com.github.damontecres.wholphin.util.HomeRowLoadingState
++import kotlinx.coroutines.CompletableDeferred
++import kotlinx.coroutines.awaitCancellation
++import kotlinx.coroutines.cancelAndJoin
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.runBlocking
++import kotlinx.coroutines.withTimeout
++import org.jellyfin.sdk.model.api.BaseItemDto
++import org.jellyfin.sdk.model.api.BaseItemKind
++import org.jellyfin.sdk.model.api.CollectionType
++import org.junit.Assert.*
++import org.junit.Test
++import java.util.UUID
++
++class DragonPerformanceTest {
++    @Test fun firstReadyRowDoesNotWaitForSlowFirstSlot() = runBlocking {
++        withTimeout(5_000) {
++            val slow = CompletableDeferred<Unit>()
++            val order = mutableListOf<Int>()
++            val slots = MutableList(2) { -1 }
++            progressiveRows(2, load = { index ->
++                if (index == 0) slow.await()
++                index
++            }, onRow = { index, value ->
++                order.add(index)
++                slots[index] = value
++                if (index == 1) {
++                    assertEquals(listOf(-1, 1), slots)
++                    slow.complete(Unit)
++                }
++            })
++            assertEquals(listOf(1, 0), order)
++            assertEquals(listOf(0, 1), slots)
++        }
++    }
++
++    @Test fun parallelismIsBoundedAndEverySlotCompletes() = runBlocking {
++        withTimeout(5_000) {
++            var active = 0
++            var peak = 0
++            val completed = mutableListOf<Int>()
++            progressiveRows(9, parallelism = 3, load = { index ->
++                active++
++                peak = maxOf(peak, active)
++                try { delay(10); index } finally { active-- }
++            }, onRow = { index, value ->
++                assertEquals(index, value)
++                completed.add(index)
++            })
++            assertEquals(3, peak)
++            assertEquals(0, active)
++            assertEquals((0..8).toList(), completed.sorted())
++        }
++    }
++
++    @Test fun cancellingLoadCancelsActiveAndQueuedRows() = runBlocking {
++        withTimeout(5_000) {
++            val started = CompletableDeferred<Unit>()
++            var active = 0
++            var began = 0
++            val task = launch {
++                progressiveRows<Unit>(8, parallelism = 2, load = {
++                    active++
++                    if (++began == 2) started.complete(Unit)
++                    try { awaitCancellation() } finally { active-- }
++                }, onRow = { _, _ -> fail("Cancelled row delivered") })
++            }
++            started.await()
++            task.cancelAndJoin()
++            assertEquals(2, began)
++            assertEquals(0, active)
++        }
++    }
++
++    @Test fun focusAndWatchFilteringPreserveTheOriginalSlots() {
++        val id = UUID.randomUUID()
++        val title = StringStringProvider("Test")
++        val item = BaseItem(BaseItemDto(id = id, name = "Film", type = BaseItemKind.MOVIE))
++        val pending = HomeRowLoadingState.Pending(title)
++        val empty = HomeRowLoadingState.Success(title, emptyList())
++        val visible = HomeRowLoadingState.Success(title, listOf(item))
++        val rows = listOf(pending, empty, visible)
++        assertEquals(2, rows.firstFocusableRow(0))
++        assertEquals(2, listOf(visible, empty, visible).firstFocusableRow(2))
++        val filtered = rows.withWatchFilter(WatchHomeFilter(hidden = setOf(id)))
++        assertEquals(3, filtered.size)
++        assertNull(filtered.firstFocusableRow(2))
++        assertTrue(pending.finishedEmpty().completed)
++        assertFalse(pending.finishedEmpty().hasCards())
++        assertFalse((pending.finishedEmpty() as HomeRowLoadingState.Success).showViewMore)
++    }
++
++    @Test fun drawerOrderingIgnoresDeletedPinsAndKeepsNewLibraries() {
++        val id = UUID.randomUUID()
++        val library = ServerNavDrawerItem(id, "Films", Destination.MediaItem(id, BaseItemKind.MOVIE), CollectionType.MOVIES)
++        val (pinned, more) = orderDrawerItems(
++            listOf(NavDrawerItem.Favorites, NavDrawerItem.Discover, library, library),
++            listOf(
++                NavDrawerPinnedItem(1, library.id, NavPinType.PINNED, 0),
++                NavDrawerPinnedItem(1, NavDrawerItem.Favorites.id, NavPinType.UNPINNED, 1),
++                NavDrawerPinnedItem(1, "deleted", NavPinType.PINNED, 0),
++            ),
++        )
++        assertEquals(listOf(library, NavDrawerItem.Discover), pinned)
++        assertEquals(listOf(NavDrawerItem.Favorites), more)
++        assertEquals(listOf("b", "a", "c"), moveMenuEntry(listOf("a", "b", "c"), 1, -1))
++        assertEquals(listOf("a", "b"), moveMenuEntry(listOf("a", "b"), 0, -1))
++        assertEquals(listOf("a", "b"), moveMenuEntry(listOf("a", "b"), 1, 1))
++    }
++}
 diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonRegressionTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonRegressionTest.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..f4426498e32fd59a1f6de8d535efd9cbc25f9026
@@ -6761,13 +8120,17 @@ index 0000000000000000000000000000000000000000..ec0cac9d8172108c2a4aa4b060e115a7
 +}
 diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/HomeScreenSectionsTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/HomeScreenSectionsTest.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..17ebea18b65bfa98c3a8702b0be3c2a5c9fbc29a
+index 0000000000000000000000000000000000000000..23ec259e72ea00792ef974c49d40178a0c802b3d
 --- /dev/null
 +++ b/app/src/test/java/com/github/damontecres/wholphin/dragon/HomeScreenSectionsTest.kt
-@@ -0,0 +1,192 @@
+@@ -0,0 +1,229 @@
 +package com.github.damontecres.wholphin.dragon
 +
 +import com.sun.net.httpserver.HttpServer
++import com.github.damontecres.wholphin.util.HomeRowLoadingState
++import java.util.concurrent.CountDownLatch
++import java.util.concurrent.Executors
++import java.util.concurrent.TimeUnit
 +import kotlinx.coroutines.runBlocking
 +import okhttp3.OkHttpClient
 +import org.jellyfin.sdk.model.ClientInfo
@@ -6797,6 +8160,8 @@ index 0000000000000000000000000000000000000000..17ebea18b65bfa98c3a8702b0be3c2a5
 +        val calls = CopyOnWriteArrayList<Call>()
 +        val http = OkHttpClient()
 +        val srv = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
++        val executor = Executors.newFixedThreadPool(4)
++        srv.executor = executor
 +        srv.createContext("/") { exchange ->
 +            val call = Call(exchange.requestURI.path,
 +                URLDecoder.decode(exchange.requestURI.rawQuery.orEmpty(), "UTF-8"),
@@ -6817,6 +8182,7 @@ index 0000000000000000000000000000000000000000..17ebea18b65bfa98c3a8702b0be3c2a5
 +            runBlocking { block(api, "http://127.0.0.1:${srv.address.port}/jellyfin", calls) }
 +        } finally {
 +            srv.stop(0)
++            executor.shutdownNow()
 +            http.connectionPool.evictAll()
 +            http.dispatcher.executorService.shutdown()
 +        }
@@ -6893,6 +8259,36 @@ index 0000000000000000000000000000000000000000..17ebea18b65bfa98c3a8702b0be3c2a5
 +            assertEquals(listOf(id, secondId), home.rows.first().items.map { it?.id })
 +            assertTrue(home.rows.all { !it.showViewMore })
 +            assertTrue(calls.none { it.path.endsWith("DiscoverMovies") })
++        }
++    }
++
++    @Test fun fastHttpSectionIsDeliveredBeforeSlowEarlierSection() {
++        val release = CountDownLatch(1)
++        server({ call ->
++            when (call.path) {
++                "/jellyfin/HomeScreen/Meta" -> Reply(body = """{"Enabled":true}""")
++                "/jellyfin/HomeScreen/Sections" -> Reply(body = """{"Items":[
++                    {"Section":"Slow","DisplayText":"Slow","OrderIndex":1},
++                    {"Section":"Fast","DisplayText":"Fast","OrderIndex":2}
++                ]}""")
++                "/jellyfin/HomeScreen/Section/Slow" -> {
++                    if (release.await(5, TimeUnit.SECONDS)) Reply(body = items) else Reply(503)
++                }
++                "/jellyfin/HomeScreen/Section/Fast" -> Reply(body = items)
++                else -> Reply(404)
++            }
++        }) { api, url, _ ->
++            var sawFastFirst = false
++            val result = DragonHssHome(api).load(HssSession(url, secondId, "token"), "fr", 5) { slots ->
++                if (slots[0] is HomeRowLoadingState.Pending && slots[1].hasCards()) {
++                    sawFastFirst = true
++                    release.countDown()
++                }
++            }
++            assertTrue(sawFastFirst)
++            assertEquals(HssStatus.ACTIVE, result.status)
++            assertEquals(2, result.slots.size)
++            assertTrue(result.slots.all { it.hasCards() })
 +        }
 +    }
 +
