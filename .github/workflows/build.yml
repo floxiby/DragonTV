@@ -82,8 +82,84 @@ jobs:
           "${aapt%/aapt}/apksigner" verify --print-certs "$apk" > apk-signature.txt
           cat apk-signature.txt
           if [[ "$SIGNED" == true ]]; then
-            test "$(grep -Ec '^Signer #[0-9]+ certificate SHA-256 digest:' apk-signature.txt)" = 1
-            actual="$(awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}' apk-signature.txt | tr '[:upper:]' '[:lower:]')"
+            # Build-tools 37 reports "V3.0 Signer:"; older versions use "Signer #1".
+            # Refuse unknown formats, absent or multiple certificate digests.
+            mapfile -t signer_digests < <(grep -F 'certificate SHA-256 digest:' apk-signature.txt || true)
+            if [[ ${#signer_digests[@]} -ne 1 ]]; then
+              echo "::error::Expected exactly one APK signer certificate digest."
+              exit 1
+            fi
+            cert_regex='^(Signer #1|V[0-9]+\.[0-9]+ Signer:) certificate SHA-256 digest: ([0-9a-fA-F]{64})
+            if [[ "$actual" != "$EXPECTED_CERT" ]]; then
+              echo "::error::APK certificate does not match the provisioned permanent certificate."
+              exit 1
+            fi
+            printf '%s\n' "$actual" > DragonTV-DEV.cert-sha256
+          fi
+      - name: Save regression evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: DragonTV-0.1.1-alpha01-validation
+          path: |
+            wholphin/app/build/test-results/testDefaultDebugUnitTest/
+            wholphin/app/build/outputs/mapping/defaultDebug/mapping.txt
+            apk-badging.txt
+            apk-signature.txt
+      - name: Upload permanently signed universal APK
+        if: steps.signing.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: DragonTV-0.1.1-alpha01-signed
+          path: |
+            wholphin/app/build/outputs/apk/default/debug/DragonTV-default-debug-0.1.1-alpha01-4.apk
+            DragonTV-DEV.cert-sha256
+          if-no-files-found: error
+
+  publish-dev:
+    needs: build
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.signed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Retrieve tested signed APK
+        uses: actions/download-artifact@v4
+        with:
+          name: DragonTV-0.1.1-alpha01-signed
+          path: apks
+      - name: Publish universal APK as prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EXPECTED_CERT: ${{ vars.DRAGON_SIGNING_CERT_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=v0.1.1-alpha01
+          mapfile -t apks < <(find apks -type f -name 'DragonTV-default-debug-0.1.1-alpha01-4.apk')
+          mapfile -t certs < <(find apks -type f -name 'DragonTV-DEV.cert-sha256')
+          test "${#apks[@]}" -eq 1
+          test "${#certs[@]}" -eq 1
+          test "$(cat "${certs[0]}")" = "$EXPECTED_CERT"
+          cp "${apks[0]}" DragonTV-DEV.apk
+          cp "${certs[0]}" DragonTV-DEV.cert-sha256
+          sha256sum DragonTV-DEV.apk > DragonTV-DEV.apk.sha256
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "Prerelease already exists; refusing to overwrite its files."
+            exit 0
+          fi
+          gh release create "$tag" DragonTV-DEV.apk DragonTV-DEV.apk.sha256 DragonTV-DEV.cert-sha256 \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "Dragon TV 0.1.1-alpha01 (DEV)" \
+            --notes "Signature permanente, mise à jour intégrée avec confirmation Android, diagnostic local. Une dernière désinstallation de l'ancienne alpha non signée par cette clé sera nécessaire. Les prochaines mises à jour conserveront les réglages. APK universel DEV optimisé. Validation sur téléviseur réel à effectuer."
+
+            if [[ ! "${signer_digests[0]}" =~ $cert_regex ]]; then
+              echo "::error::Unrecognized APK signer certificate format."
+              exit 1
+            fi
+            actual="${BASH_REMATCH[2],,}"
             if [[ "$actual" != "$EXPECTED_CERT" ]]; then
               echo "::error::APK certificate does not match the provisioned permanent certificate."
               exit 1
