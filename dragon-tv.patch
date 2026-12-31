@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index 8e8b259fa9d825454128dae3d811b95c43dd15e8..0a2bc6199e3d9ff00aa922f295b771841f88da70 100644
+index 8e8b259fa9d825454128dae3d811b95c43dd15e8..9140925410e181cb2e4cc5f1cfbaad9f414d7640 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -72,11 +72,11 @@ configure<ApplicationExtension> {
@@ -12,8 +12,8 @@ index 8e8b259fa9d825454128dae3d811b95c43dd15e8..0a2bc6199e3d9ff00aa922f295b77184
          targetSdk = libs.versions.targetSdk.getInt()
 -        versionCode = gitTags.trim().lines().size
 -        versionName = gitDescribe.trim().removePrefix("v").ifBlank { "0.0.0" }
-+        versionCode = 4
-+        versionName = "0.1.1-alpha01"
++        versionCode = 5
++        versionName = "0.2.0-alpha01"
          testInstrumentationRunner = "com.github.damontecres.wholphin.test.WholphinTestRunner"
  
          buildConfigField("long", "BUILD_TIME", System.currentTimeMillis().toString())
@@ -650,10 +650,10 @@ index 0000000000000000000000000000000000000000..a6f8cdd5b762871f4b53143c2d416bdd
 +}
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonDiagnostics.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonDiagnostics.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..634467ea52099c46d3246f1f1c76f5bc184c6358
+index 0000000000000000000000000000000000000000..4a90ad965790048809a8c6bb602fb466bfd54ff4
 --- /dev/null
 +++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonDiagnostics.kt
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,29 @@
 +package com.github.damontecres.wholphin.dragon
 +
 +import android.os.SystemClock
@@ -674,10 +674,430 @@ index 0000000000000000000000000000000000000000..634467ea52099c46d3246f1f1c76f5bc
 +    data class Sample(val milliseconds: Long, val success: Boolean)
 +    private val _samples = MutableStateFlow<Map<Stage, Sample>>(emptyMap())
 +    val samples = _samples.asStateFlow()
++    private val _homeSource = MutableStateFlow(HssStatus.NOT_CHECKED)
++    internal val homeSource = _homeSource.asStateFlow()
++    internal fun setHomeSource(status: HssStatus) { _homeSource.value = status }
 +    fun begin(): Long = SystemClock.elapsedRealtime()
 +    fun finish(stage: Stage, started: Long, success: Boolean = true) {
 +        val duration = (SystemClock.elapsedRealtime() - started).coerceAtLeast(0)
 +        _samples.update { it + (stage to Sample(duration, success)) }
++    }
++}
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonHssHome.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonHssHome.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..10708b1c61e9930537ec8db4da9241632a9c289c
+--- /dev/null
++++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonHssHome.kt
+@@ -0,0 +1,150 @@
++package com.github.damontecres.wholphin.dragon
++
++import com.github.damontecres.wholphin.data.model.BaseItem
++import com.github.damontecres.wholphin.data.model.HomeRowConfig
++import com.github.damontecres.wholphin.data.model.HomeRowViewOptions
++import com.github.damontecres.wholphin.preferences.PrefContentScale
++import com.github.damontecres.wholphin.ui.AspectRatio
++import com.github.damontecres.wholphin.ui.Cards
++import com.github.damontecres.wholphin.ui.HomeItemFields
++import com.github.damontecres.wholphin.ui.components.ViewOptionImageType
++import com.github.damontecres.wholphin.ui.nav.Destination
++import com.github.damontecres.wholphin.ui.util.StringStringProvider
++import com.github.damontecres.wholphin.util.GetItemsRequestHandler
++import com.github.damontecres.wholphin.util.HomeRowLoadingState
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.async
++import kotlinx.coroutines.awaitAll
++import kotlinx.coroutines.coroutineScope
++import kotlinx.coroutines.sync.Semaphore
++import kotlinx.coroutines.sync.withPermit
++import kotlinx.coroutines.withTimeoutOrNull
++import org.jellyfin.sdk.model.api.BaseItemDto
++import org.jellyfin.sdk.model.api.BaseItemKind
++import org.jellyfin.sdk.model.api.ItemSortBy
++import org.jellyfin.sdk.model.api.SortOrder
++import org.jellyfin.sdk.model.api.request.GetItemsRequest
++import java.util.concurrent.ConcurrentHashMap
++import java.util.concurrent.atomic.AtomicInteger
++import javax.inject.Inject
++import javax.inject.Singleton
++
++internal data class HssHomeResult(val status: HssStatus, val rows: List<HomeRowLoadingState.Success> = emptyList())
++
++@Singleton
++class DragonHssHome @Inject constructor(private val api: HomeScreenSectionsApi) {
++    internal suspend fun load(session: HssSession, language: String, limit: Int): HssHomeResult {
++        val layout = withTimeoutOrNull(9_000) { api.layout(session, language) }
++            ?: return HssHomeResult(HssStatus.FAILED)
++        if (layout.status != HssStatus.ACTIVE) return HssHomeResult(layout.status)
++
++        // Preserve the server's order, even when requests finish out of order. Never store rows
++        // or credentials across profile changes. A slow or broken section must not block all others.
++        val rows = ConcurrentHashMap<Int, HomeRowLoadingState.Success>()
++        val failures = AtomicInteger(0)
++        val requests = Semaphore(4)
++        val finished = withTimeoutOrNull(15_000) {
++            coroutineScope {
++                layout.sections.mapIndexed { index, section ->
++                    async {
++                        if (section.webOnly) {
++                            failures.incrementAndGet()
++                            return@async
++                        }
++                        try {
++                            val row = if (section.studioGroups) {
++                                studioRow(session, section, limit)
++                            } else requests.withPermit {
++                                val items = api.items(session, section, language, limit)
++                                val options = options(section)
++                                HomeRowLoadingState.Success(
++                                    title = StringStringProvider(section.title),
++                                    items = items.map { BaseItem(it, options.useSeries) },
++                                    viewOptions = options,
++                                    rowType = watchingType(section),
++                                    showViewMore = false,
++                                    allowDetailsMenu = section.showDetailsMenu,
++                                )
++                            }
++                            if (row.items.isNotEmpty()) rows[index] = row
++                        } catch (e: CancellationException) { throw e }
++                        catch (_: Exception) { failures.incrementAndGet() }
++                    }
++                }.awaitAll()
++            }
++            true
++        } == true
++        val ordered = rows.toSortedMap().values.toList()
++        return HssHomeResult(
++            when {
++                ordered.isEmpty() && (!finished || failures.get() > 0) -> HssStatus.FAILED
++                ordered.isEmpty() -> HssStatus.EMPTY
++                !finished || failures.get() > 0 -> HssStatus.PARTIAL
++                else -> HssStatus.ACTIVE
++            },
++            ordered,
++        )
++    }
++
++    private fun watchingType(section: HssSection): HomeRowConfig? = when (section.section.lowercase()) {
++        "continuewatching" -> HomeRowConfig.ContinueWatching()
++        "nextup" -> HomeRowConfig.NextUp()
++        "continuewatchingnextup" -> HomeRowConfig.ContinueWatchingCombined()
++        else -> null
++    }
++
++    private fun options(section: HssSection): HomeRowViewOptions {
++        val shape = when (section.viewMode) {
++            "portrait" -> AspectRatio.TALL
++            "square" -> AspectRatio.SQUARE
++            else -> AspectRatio.WIDE
++        }
++        val image = if (shape == AspectRatio.WIDE && !section.section.equals("MyMedia", true))
++            ViewOptionImageType.THUMB else ViewOptionImageType.PRIMARY
++        return HomeRowViewOptions(
++            heightDp = if (section.viewMode == "small") 72 else if (shape == AspectRatio.TALL) Cards.HEIGHT_2X3_DP else Cards.HEIGHT_EPISODE,
++            aspectRatio = shape, imageType = image, showTitles = section.showTitles,
++            episodeAspectRatio = shape, episodeImageType = image,
++        )
++    }
++
++    // Studio Collections registers a HSS slot but intentionally returns zero Jellyfin items.
++    // Read the plugin's native group snapshot and use real, user-filtered Jellyfin item queries on click.
++    private suspend fun studioRow(session: HssSession, section: HssSection, limit: Int): HomeRowLoadingState.Success {
++        val studios = api.studios(session)
++        val semaphore = Semaphore(2)
++        val items = coroutineScope {
++            studios.groups.take(limit.coerceIn(1, HssContract.MAX_ITEMS)).map { group ->
++                async {
++                    val count = if (studios.hideEmpty || studios.showCounts) {
++                        try { semaphore.withPermit { api.studioCount(session, group, studios.showCounts) } }
++                        catch (e: CancellationException) { throw e }
++                        catch (_: Exception) { null }
++                    } else null
++                    if (studios.hideEmpty && count == 0) return@async null
++                    val name = if (studios.showCounts && count != null) "${group.name} · $count" else group.name
++                    BaseItem(
++                        BaseItemDto(id = group.id, name = name, type = BaseItemKind.STUDIO),
++                        imageUrlOverride = HssContract.studioLogo(session.server, group),
++                        destinationOverride = Destination.ItemGrid(
++                            title = StringStringProvider(group.name),
++                            request = GetItemsRequest(
++                                userId = session.userId, recursive = true, studioIds = group.studioIds,
++                                includeItemTypes = listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES),
++                                sortBy = listOf(ItemSortBy.SORT_NAME), sortOrder = listOf(SortOrder.ASCENDING),
++                                fields = HomeItemFields,
++                            ),
++                            requestHandler = GetItemsRequestHandler,
++                        ),
++                    )
++                }
++            }.awaitAll().filterNotNull()
++        }
++        return HomeRowLoadingState.Success(StringStringProvider(studios.title ?: section.title), items,
++            HomeRowViewOptions(heightDp = Cards.HEIGHT_EPISODE, aspectRatio = AspectRatio.WIDE,
++                contentScale = PrefContentScale.FIT), showViewMore = false, allowDetailsMenu = false)
++    }
++}
++
++internal fun BaseItem.isDragonStudioGroup(): Boolean =
++    type == BaseItemKind.STUDIO && destinationOverride is Destination.ItemGrid<*>
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/HomeScreenSectionsApi.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/HomeScreenSectionsApi.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..c3b2f7a6a8cd36b7d61f1f0aafb9193292afa63e
+--- /dev/null
++++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/HomeScreenSectionsApi.kt
+@@ -0,0 +1,255 @@
++package com.github.damontecres.wholphin.dragon
++
++import com.github.damontecres.wholphin.services.HomeSettingsService
++import com.github.damontecres.wholphin.services.hilt.StandardOkHttpClient
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.suspendCancellableCoroutine
++import kotlinx.serialization.json.*
++import okhttp3.Call
++import okhttp3.Callback
++import okhttp3.HttpUrl
++import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
++import okhttp3.OkHttpClient
++import okhttp3.Request
++import okhttp3.Response
++import org.jellyfin.sdk.api.client.util.AuthorizationHeaderBuilder
++import org.jellyfin.sdk.model.ClientInfo
++import org.jellyfin.sdk.model.DeviceInfo
++import org.jellyfin.sdk.model.api.BaseItemDto
++import java.io.ByteArrayOutputStream
++import java.io.IOException
++import java.util.UUID
++import java.util.concurrent.TimeUnit
++import javax.inject.Inject
++import javax.inject.Singleton
++import kotlin.coroutines.resume
++import kotlin.coroutines.resumeWithException
++
++/** Immutable authentication snapshot: never borrow the main account's or a newer profile's token. */
++internal class HssSession(val server: String, val userId: UUID, val token: String) {
++    override fun toString() = "HssSession(redacted)"
++}
++
++internal enum class HssStatus { ACTIVE, PARTIAL, DISABLED, ABSENT, EMPTY, FAILED, NOT_CHECKED }
++
++internal data class HssSection(
++    val section: String,
++    val title: String,
++    val additionalData: String?,
++    val order: Int,
++    val viewMode: String,
++    val showTitles: Boolean,
++    val showDetailsMenu: Boolean,
++) {
++    val studioGroups get() = section.equals(STUDIO_SECTION_ID, true)
++    val webOnly get() = section.startsWith("Discover", true) ||
++        section.startsWith("Upcoming", true) || section.equals("MyRequests", true)
++
++    companion object {
++        const val STUDIO_SECTION_ID = "c73e497d-5362-4c43-9505-c63f1c1eaa02"
++    }
++}
++
++internal data class HssLayout(val status: HssStatus, val sections: List<HssSection> = emptyList())
++
++internal data class HssStudioGroup(
++    val id: UUID, val name: String, val studioIds: List<UUID>, val logo: String?,
++    val logoMode: String?, val preset: String?,
++)
++
++internal data class HssStudios(
++    val title: String?, val hideEmpty: Boolean, val showCounts: Boolean,
++    val groups: List<HssStudioGroup>,
++)
++
++internal class HssResponseException(val status: Int = 0) : IOException("Invalid or unavailable home sections")
++
++/** DTO contract from Home Screen Sections 3.0.4.0. Metadata is tolerant of Pascal/camel case. */
++internal object HssContract {
++    const val MAX_SECTIONS = 80
++    const val MAX_ITEMS = 100
++    private fun JsonObject.field(name: String): JsonElement? =
++        this[name] ?: this[name.replaceFirstChar { it.lowercaseChar() }]
++    private fun JsonObject.string(name: String): String? =
++        (field(name) as? JsonPrimitive)?.contentOrNull
++    private fun JsonObject.bool(name: String): Boolean? =
++        (field(name) as? JsonPrimitive)?.booleanOrNull
++    private fun JsonObject.int(name: String): Int? =
++        (field(name) as? JsonPrimitive)?.intOrNull
++    fun obj(text: String): JsonObject =
++        try { Json.parseToJsonElement(text) as? JsonObject ?: throw HssResponseException() }
++        catch (_: Exception) { throw HssResponseException() }
++    fun meta(data: JsonObject): Pair<Boolean, Boolean> =
++        (data.bool("Enabled") ?: throw HssResponseException()) to (data.bool("AllowUserOverride") ?: false)
++    fun usesHss(meta: Pair<Boolean, Boolean>, preferences: JsonObject?): Boolean {
++        if (meta.second && preferences != null) {
++            val prefs = preferences.field("CustomPrefs") as? JsonObject
++            val choice = prefs?.string("useModularHome")
++            if (choice != null) return choice == "true"
++        }
++        return meta.first
++    }
++    fun sections(data: JsonObject): List<HssSection> {
++        val entries = data.field("Items") as? JsonArray ?: throw HssResponseException()
++        return entries.mapIndexedNotNull { index, value ->
++            val item = value as? JsonObject ?: return@mapIndexedNotNull null
++            val section = item.string("Section")?.takeIf { it.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")) }
++                ?: return@mapIndexedNotNull null
++            val mode = when (item.string("ViewMode")?.lowercase()) {
++                "0", "portrait" -> "portrait"
++                "2", "square" -> "square"
++                "3", "small" -> "small"
++                else -> "landscape"
++            }
++            val additional = item.string("AdditionalData")
++            if (additional != null && additional.length > 8192) return@mapIndexedNotNull null
++            HssSection(section, item.string("DisplayText")?.take(200)?.takeIf { it.isNotBlank() } ?: section,
++                additional,
++                item.int("OrderIndex") ?: index, mode, item.bool("DisplayTitleText") ?: true,
++                item.bool("ShowDetailsMenu") ?: true)
++        }.sortedBy { it.order }.take(MAX_SECTIONS)
++    }
++    fun items(data: JsonObject, limit: Int): List<BaseItemDto> {
++        val entries = data.field("Items") as? JsonArray ?: throw HssResponseException()
++        // The SDK expects Jellyfin's canonical property names; normalize casing for plugin DTOs.
++        return entries.take(limit.coerceIn(1, MAX_ITEMS)).mapNotNull { row ->
++            val item = row as? JsonObject ?: return@mapNotNull null
++            val canonical = JsonObject(item.mapKeys { (key, _) -> key.replaceFirstChar { it.uppercaseChar() } })
++            try {
++                HomeSettingsService.jsonParser.decodeFromJsonElement<BaseItemDto>(canonical)
++                    .takeIf { it.id != UUID(0, 0) && !it.name.isNullOrBlank() }
++            } catch (_: Exception) { null }
++        }
++    }
++    private fun guid(value: String?): UUID? = try {
++        value?.let(::parseBonfireId)?.takeIf { it != UUID(0, 0) }
++    } catch (_: Exception) { null }
++    fun studios(data: JsonObject): HssStudios {
++        val settings = data.field("Settings") as? JsonObject ?: JsonObject(emptyMap())
++        val entries = data.field("Groups") as? JsonArray ?: throw HssResponseException()
++        val groups = entries.mapNotNull { row ->
++            val g = row as? JsonObject ?: return@mapNotNull null
++            if (g.bool("Visible") == false) return@mapNotNull null
++            val id = guid(g.string("Id")) ?: return@mapNotNull null
++            val name = g.string("Name")?.take(120)?.takeIf(String::isNotBlank) ?: return@mapNotNull null
++            val ids = (g.field("StudioIds") as? JsonArray)?.mapNotNull { guid((it as? JsonPrimitive)?.contentOrNull) }
++                ?.distinct()?.take(100)?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
++            HssStudioGroup(id, name, ids, g.string("Logo"), g.string("LogoMode"), g.string("Preset"))
++        }.distinctBy { it.id }.take(200)
++        return HssStudios(settings.string("SectionTitle")?.take(100)?.takeIf(String::isNotBlank),
++            settings.bool("HideEmptyGroups") ?: false, settings.bool("ShowCounts") ?: false, groups)
++    }
++    fun hasItems(data: JsonObject): Boolean = (data.field("Items") as? JsonArray)?.isNotEmpty()
++        ?: throw HssResponseException()
++    fun count(data: JsonObject): Int = data.int("TotalRecordCount")?.takeIf { it >= 0 } ?: throw HssResponseException()
++
++    fun serverBase(server: String): HttpUrl = server.toHttpUrlOrNull()?.takeIf {
++        it.username.isEmpty() && it.password.isEmpty()
++    }?.newBuilder()?.query(null)?.fragment(null)?.build() ?: throw HssResponseException()
++
++    fun studioLogo(server: String, group: HssStudioGroup): String? {
++        val mode = group.logoMode?.takeIf { it.isNotBlank() } ?: if (group.logo.isNullOrBlank()) "default" else "url"
++        val base = serverBase(server)
++        return when (mode) {
++            "local" -> base.newBuilder().addPathSegments("StudioCollections/media/${group.id}/logo").build().toString()
++            "default" -> group.preset?.takeIf { it.matches(Regex("[a-z0-9-]{1,80}")) }
++                ?.let { base.newBuilder().addPathSegments("StudioCollections/preset/$it/logo").build().toString() }
++            "url" -> group.logo?.takeIf { it.length <= 2048 }?.toHttpUrlOrNull()?.takeIf {
++                it.isHttps && it.username.isEmpty() && it.password.isEmpty()
++            }?.newBuilder()?.fragment(null)?.build()?.toString()
++            else -> null
++        }
++    }
++}
++
++@Singleton
++class HomeScreenSectionsApi @Inject constructor(
++    @StandardOkHttpClient http: OkHttpClient,
++    private val clientInfo: ClientInfo,
++    private val deviceInfo: DeviceInfo,
++) {
++    private val client = http.newBuilder().followRedirects(false).followSslRedirects(false)
++        .connectTimeout(4, TimeUnit.SECONDS).callTimeout(8, TimeUnit.SECONDS).build()
++
++    /** All routes are fixed or a validated single path component. No server-described links are followed. */
++    private suspend fun get(session: HssSession, route: List<String>, query: Map<String, String> = emptyMap()): JsonObject {
++        val url = HssContract.serverBase(session.server).newBuilder().apply {
++            route.forEach { addPathSegment(it) }
++            query.forEach { (k, v) -> addQueryParameter(k, v) }
++        }.build()
++        val request = Request.Builder().url(url).header("Authorization",
++            AuthorizationHeaderBuilder.buildHeader(clientName = clientInfo.name, clientVersion = clientInfo.version,
++                deviceId = deviceInfo.id, deviceName = deviceInfo.name, accessToken = session.token)).build()
++        return suspendCancellableCoroutine { continuation ->
++            val call = client.newCall(request)
++            continuation.invokeOnCancellation { call.cancel() }
++            call.enqueue(object : Callback {
++                override fun onFailure(call: Call, e: IOException) {
++                    if (continuation.isActive) continuation.resumeWithException(HssResponseException())
++                }
++                override fun onResponse(call: Call, response: Response) {
++                    try {
++                        val data = response.use { r ->
++                            if (!r.isSuccessful) throw HssResponseException(r.code)
++                            val out = ByteArrayOutputStream()
++                            r.body.byteStream().use { input ->
++                                val buffer = ByteArray(8192)
++                                while (true) {
++                                    val n = input.read(buffer)
++                                    if (n < 0) break
++                                    if (out.size() + n > 4 * 1024 * 1024) throw HssResponseException()
++                                    out.write(buffer, 0, n)
++                                }
++                            }
++                            HssContract.obj(out.toString(Charsets.UTF_8.name()))
++                        }
++                        if (continuation.isActive) continuation.resume(data)
++                    } catch (e: Exception) {
++                        if (continuation.isActive) continuation.resumeWithException(
++                            if (e is HssResponseException) e else HssResponseException())
++                    }
++                }
++            })
++        }
++    }
++
++    internal suspend fun layout(session: HssSession, language: String): HssLayout {
++        try {
++            val meta = try { HssContract.meta(get(session, listOf("HomeScreen", "Meta"))) }
++                catch (ex: HssResponseException) {
++                    if (ex.status == 404) return HssLayout(HssStatus.ABSENT)
++                    throw ex
++                }
++            val prefs = if (meta.second) get(session, listOf("DisplayPreferences", "usersettings"),
++                mapOf("userId" to session.userId.toString(), "client" to "emby")) else null
++            if (!HssContract.usesHss(meta, prefs)) return HssLayout(HssStatus.DISABLED)
++            val sections = HssContract.sections(get(session, listOf("HomeScreen", "Sections"), mapOf(
++                "UserId" to session.userId.toString(), "Language" to language, "Page" to "1",
++                "NumResultsPerPage" to HssContract.MAX_SECTIONS.toString(),
++            )))
++            return HssLayout(if (sections.isEmpty()) HssStatus.EMPTY else HssStatus.ACTIVE, sections)
++        } catch (e: CancellationException) { throw e }
++        catch (_: Exception) { return HssLayout(HssStatus.FAILED) }
++    }
++
++    internal suspend fun items(session: HssSession, section: HssSection, language: String, limit: Int): List<BaseItemDto> {
++        val q = buildMap {
++            put("UserId", session.userId.toString())
++            put("Language", language)
++            put("Limit", limit.coerceIn(1, HssContract.MAX_ITEMS).toString())
++            section.additionalData?.let { put("AdditionalData", it) }
++        }
++        return HssContract.items(get(session, listOf("HomeScreen", "Section", section.section), q), limit)
++    }
++
++    internal suspend fun studios(session: HssSession): HssStudios =
++        HssContract.studios(get(session, listOf("StudioCollections", "home")))
++
++    internal suspend fun studioCount(session: HssSession, group: HssStudioGroup, count: Boolean): Int {
++        val result = get(session, listOf("Items"), mapOf("UserId" to session.userId.toString(),
++            "Recursive" to "true", "IncludeItemTypes" to "Movie,Series",
++            "StudioIds" to group.studioIds.joinToString(","), "Limit" to "1",
++            "EnableTotalRecordCount" to count.toString()))
++        return if (count) HssContract.count(result) else if (HssContract.hasItems(result)) 1 else 0
 +    }
 +}
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/preferences/AppPreference.kt b/app/src/main/java/com/github/damontecres/wholphin/preferences/AppPreference.kt
@@ -1326,28 +1746,391 @@ index a00de8e4df246b9f31032d3ec3ba2235f92d7327..9352658a03583358161546deda8f8b97
  ) {
      val content =
          "# ${version}\n" +
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/cards/StudioCard.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/cards/StudioCard.kt
+index c128285ddab78c68173d6fe1923304618d4104db..0d5413b7f882c1fe91b17e080018d2598b6a4dbb 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/ui/cards/StudioCard.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/ui/cards/StudioCard.kt
+@@ -28,6 +28,12 @@ import androidx.tv.material3.CardDefaults
+ import androidx.tv.material3.MaterialTheme
+ import androidx.tv.material3.Text
+ import coil3.compose.AsyncImage
++import coil3.ImageLoader
++import coil3.SingletonImageLoader
++import coil3.network.okhttp.OkHttpNetworkFetcherFactory
++import coil3.svg.SvgDecoder
++import android.content.Context
++import com.github.damontecres.wholphin.dragon.bonfireAvatarHttpClient
+ import coil3.request.ImageRequest
+ import coil3.request.crossfade
+ import com.github.damontecres.wholphin.ui.AspectRatios
+@@ -63,6 +69,7 @@ fun StudioCard(
+     onLongClick: () -> Unit,
+     modifier: Modifier = Modifier,
+     interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
++    anonymousImage: Boolean = false,
+ ) {
+     val background = rememberIdColor(studioId).copy(alpha = .4f)
+     var error by remember { mutableStateOf(false) }
+@@ -85,7 +92,9 @@ fun StudioCard(
+                     .clip(RoundedCornerShape(8.dp)),
+         ) {
+             if (imageUrl != null && !error) {
++                val context = LocalContext.current
+                 AsyncImage(
++                    imageLoader = if (anonymousImage) DragonStudioImages.get(context) else SingletonImageLoader.get(context),
+                     model =
+                         ImageRequest
+                             .Builder(LocalContext.current)
+@@ -146,3 +155,17 @@ private fun GenreCardPreview() {
+         )
+     }
+ }
++
++/** Studio Collections logos are deliberately fetched without any Jellyfin credentials. */
++private object DragonStudioImages {
++    @Volatile private var loader: ImageLoader? = null
++    fun get(context: Context): ImageLoader = loader ?: synchronized(this) {
++        loader ?: ImageLoader.Builder(context.applicationContext)
++            .diskCache(null)
++            .components {
++                val http = bonfireAvatarHttpClient()
++                add(OkHttpNetworkFetcherFactory(callFactory = { http }))
++                add(SvgDecoder.Factory())
++            }.build().also { loader = it }
++    }
++}
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomePage.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomePage.kt
+index bf24ae0087e58f9e66a5d6ae6a75fdf37b081566..b430f4667e4f9f6f42755f388c9ff49309ed5db6 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomePage.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomePage.kt
+@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
+ import androidx.tv.material3.MaterialTheme
+ import androidx.tv.material3.Text
+ import com.github.damontecres.wholphin.R
++import com.github.damontecres.wholphin.dragon.isDragonStudioGroup
+ import com.github.damontecres.wholphin.data.model.BaseItem
+ import com.github.damontecres.wholphin.data.model.HomeRowConfig
+ import com.github.damontecres.wholphin.data.model.HomeRowViewOptions
+@@ -133,12 +134,13 @@ fun HomePage(
+ 
+             val onFocusPosition = remember { { it: RowColumn -> position = it } }
+             val currentHomePrefs by rememberUpdatedState(preferences.appPreferences.homePagePreferences)
++            val currentHomeRows by rememberUpdatedState(homeRows)
+             val onClickItem =
+                 remember {
+                     { clickedPosition: RowColumn, item: BaseItem ->
+                         position = clickedPosition
+                         if (currentHomePrefs.clickToPlay &&
+-                            homeRows.getOrNull(clickedPosition.row)?.isContinueWatchingNextUp == true
++                            currentHomeRows.getOrNull(clickedPosition.row)?.isContinueWatchingNextUp == true
+                         ) {
+                             viewModel.navigationManager.navigateTo(Destination.Playback(item))
+                         } else {
+@@ -148,10 +150,11 @@ fun HomePage(
+                 }
+             val onLongClickItem =
+                 remember {
+-                    { clickedPosition: RowColumn, item: BaseItem ->
++                    longClick@{ clickedPosition: RowColumn, item: BaseItem ->
+                         position = clickedPosition
+                         val row =
+-                            (homeRows.getOrNull(clickedPosition.row) as? HomeRowLoadingState.Success)
++                            (currentHomeRows.getOrNull(clickedPosition.row) as? HomeRowLoadingState.Success)
++                        if (item.isDragonStudioGroup() || row?.allowDetailsMenu == false) return@longClick
+                         val canRemoveContinueWatching =
+                             row?.rowType is HomeRowConfig.ContinueWatching || row?.rowType is HomeRowConfig.ContinueWatchingCombined
+                         val canRemoveNextUp =
+@@ -574,7 +577,7 @@ fun HomePageHeader(
+         timeRemaining = item?.timeRemainingOrRuntime,
+         endsAt = item?.data?.endDate,
+         showLogo = showLogo,
+-        logoImageUrl = rememberLogoUrl(item),
++        logoImageUrl = if (item?.isDragonStudioGroup() == true) null else rememberLogoUrl(item),
+         modifier = modifier,
+     )
+ }
+@@ -659,6 +662,7 @@ fun HomePageCardContent(
+                 studioId = item.id,
+                 name = item.name,
+                 imageUrl = item.imageUrlOverride,
++                anonymousImage = item.isDragonStudioGroup(),
+                 onClick = onClick,
+                 onLongClick = onLongClick,
+                 modifier = modifier.height(viewOptions.heightDp.dp),
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomeViewModel.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomeViewModel.kt
-index d02ba9073c7598d55f4a7e95e94217708ec95abc..b13d93e1c953ce44dbf1abbb15fe1dfb12a770ba 100644
+index d02ba9073c7598d55f4a7e95e94217708ec95abc..0fa7620949d0daf1427d5d7bbbeb67a7281aad13 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomeViewModel.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomeViewModel.kt
-@@ -3,6 +3,7 @@ package com.github.damontecres.wholphin.ui.main
+@@ -3,6 +3,11 @@ package com.github.damontecres.wholphin.ui.main
  import android.content.Context
  import androidx.lifecycle.ViewModel
  import androidx.lifecycle.viewModelScope
 +import com.github.damontecres.wholphin.dragon.DragonDiagnostics
++import com.github.damontecres.wholphin.dragon.DragonHssHome
++import com.github.damontecres.wholphin.dragon.HssSession
++import com.github.damontecres.wholphin.dragon.HssStatus
++import com.github.damontecres.wholphin.dragon.isDragonStudioGroup
  import com.github.damontecres.wholphin.data.ServerRepository
  import com.github.damontecres.wholphin.data.model.BaseItem
  import com.github.damontecres.wholphin.data.model.HomeRowConfig
-@@ -144,6 +145,7 @@ class HomeViewModel
+@@ -38,6 +43,9 @@ import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.Job
+ import kotlinx.coroutines.async
+ import kotlinx.coroutines.awaitAll
++import kotlinx.coroutines.coroutineScope
++import kotlinx.coroutines.currentCoroutineContext
++import kotlinx.coroutines.ensureActive
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.StateFlow
+ import kotlinx.coroutines.flow.first
+@@ -51,6 +59,7 @@ import org.jellyfin.sdk.api.client.exception.InvalidStatusException
+ import org.jellyfin.sdk.model.api.BaseItemKind
+ import timber.log.Timber
+ import java.util.UUID
++import java.util.Locale
+ import javax.inject.Inject
+ 
+ @HiltViewModel
+@@ -70,11 +79,13 @@ class HomeViewModel
+         private val userPreferencesService: UserPreferencesService,
+         private val mediaManagementService: MediaManagementService,
+         private val latestNextUpService: LatestNextUpService,
++        private val dragonHssHome: DragonHssHome,
+     ) : ViewModel() {
+         private val _state = MutableStateFlow(HomeState.EMPTY)
+         val state: StateFlow<HomeState> = _state
+ 
+         private var dataLoadingJob: Job? = null
++        private var homeIdentity: Pair<String, UUID>? = null
+ 
+         init {
+             datePlayedService.invalidateAll()
+@@ -144,19 +155,45 @@ class HomeViewModel
              userDto: ServerUserConfig,
              settings: HomePageResolvedSettings,
          ) {
 +            val diagStart = DragonDiagnostics.begin()
              Timber.i("Starting loadHomeRows")
              try {
++                val snapshot = serverRepository.current.value ?: return
++                if (snapshot.user.id != userDto.id) return
++                val token = snapshot.user.accessToken?.takeIf { it.isNotBlank() } ?: return
++                val identity = snapshot.server.id.toString() to userDto.id
++                if (homeIdentity != identity) {
++                    _state.value = HomeState.EMPTY
++                    DragonDiagnostics.setHomeSource(HssStatus.NOT_CHECKED)
++                    homeIdentity = identity
++                }
                  val preferences = userPreferencesService.getCurrent()
-@@ -268,10 +270,12 @@ class HomeViewModel
-                         )
+                 val prefs = preferences.appPreferences.homePagePreferences
+ 
++                // Use the active Jellyfin profile, not Bonfire's master account.
++                val hss = dragonHssHome.load(
++                    HssSession(snapshot.server.url, userDto.id, token),
++                    Locale.getDefault().toLanguageTag(), prefs.maxItemsPerRow,
++                )
++                currentCoroutineContext().ensureActive()
++                if (serverRepository.current.value != snapshot) return
++                DragonDiagnostics.setHomeSource(hss.status)
++                if (hss.rows.isNotEmpty()) {
++                    _state.value = HomeState(LoadingState.Success, LoadingState.Success, hss.rows, settings, fromHss = true)
++                    DragonDiagnostics.finish(DragonDiagnostics.Stage.HOME, diagStart)
++                    return
++                }
++
+                 val libraries =
+                     navDrawerService.getAllUserLibraries(userDto.id, userDto.tvAccess)
++                currentCoroutineContext().ensureActive()
++                if (serverRepository.current.value != snapshot) return
+ 
+                 val state = state.value
+ 
+                 // Refreshing if a load has already occurred and the rows haven't significantly changed
+                 val refresh =
+-                    state.loadingState == LoadingState.Success && state.settings == settings
++                    state.loadingState == LoadingState.Success && state.settings == settings && !state.fromHss
+                 Timber.v(
+                     "refresh=%s, state.loadingState=%s, %s rows",
+                     refresh,
+@@ -168,6 +205,7 @@ class HomeViewModel
+                         loadingState = if (refresh) LoadingState.Success else LoadingState.Loading,
+                         refreshState = LoadingState.Loading,
+                         settings = settings,
++                        fromHss = false,
+                         homeRows =
+                             if (refresh) {
+                                 it.homeRows
+@@ -179,99 +217,109 @@ class HomeViewModel
+                     )
+                 }
+ 
+-                val semaphore = Semaphore(4)
++                coroutineScope {
++                    val semaphore = Semaphore(4)
+ 
+-                val deferred =
+-                    settings.rows
+-                        .map { row ->
+-                            viewModelScope.async(WholphinDispatchers.IO) {
+-                                semaphore.withPermit {
+-                                    Timber.v("Fetching row: %s", row)
+-                                    try {
+-                                        homeDataService.fetchDataForRow(
+-                                            row = row.config,
+-                                            scope = viewModelScope,
+-                                            prefs = prefs,
+-                                            userDto = userDto,
+-                                            libraries = libraries,
+-                                            limit = prefs.maxItemsPerRow,
+-                                            isRefresh = refresh,
+-                                        )
+-                                    } catch (ex: InvalidStatusException) {
+-                                        if (ex.status == 404) {
+-                                            Timber.w(ex, "404 on row %s", row)
+-                                            HomeRowLoadingState.Success(
+-                                                row.title,
+-                                                emptyList(),
+-                                            )
+-                                        } else {
+-                                            Timber.e(
+-                                                ex,
+-                                                "Error %s on row %s",
+-                                                ex.status,
+-                                                row,
++                    val deferred =
++                        settings.rows
++                            .map { row ->
++                                async(WholphinDispatchers.IO) {
++                                    semaphore.withPermit {
++                                        Timber.v("Fetching row: %s", row)
++                                        try {
++                                            homeDataService.fetchDataForRow(
++                                                row = row.config,
++                                                scope = viewModelScope,
++                                                prefs = prefs,
++                                                userDto = userDto,
++                                                libraries = libraries,
++                                                limit = prefs.maxItemsPerRow,
++                                                isRefresh = refresh,
+                                             )
++                                        } catch (ex: CancellationException) {
++                                            throw ex
++                                        } catch (ex: InvalidStatusException) {
++                                            if (ex.status == 404) {
++                                                Timber.w(ex, "404 on row %s", row)
++                                                HomeRowLoadingState.Success(
++                                                    row.title,
++                                                    emptyList(),
++                                                )
++                                            } else {
++                                                Timber.e(
++                                                    ex,
++                                                    "Error %s on row %s",
++                                                    ex.status,
++                                                    row,
++                                                )
++                                                HomeRowLoadingState.Error(
++                                                    row.title,
++                                                    exception = ex,
++                                                )
++                                            }
++                                        } catch (ex: Exception) {
++                                            Timber.e(ex, "Error on row %s", row)
+                                             HomeRowLoadingState.Error(
+                                                 row.title,
+                                                 exception = ex,
+                                             )
+                                         }
+-                                    } catch (ex: Exception) {
+-                                        Timber.e(ex, "Error on row %s", row)
+-                                        HomeRowLoadingState.Error(
+-                                            row.title,
+-                                            exception = ex,
+-                                        )
+                                     }
+                                 }
+                             }
+-                        }
+ 
+-                if (refresh) {
+-                    // Replace rows as they complete
+-                    val remaining = deferred.withIndex().toMutableList()
+-                    while (remaining.isNotEmpty()) {
+-                        val (rowIndex, rowData) =
+-                            select {
+-                                // "Return" the first remaining that is completed
+-                                remaining
+-                                    .forEach { (rowIndex, deferred) ->
+-                                        deferred.onAwait { rowIndex to it }
++                    if (refresh) {
++                        // Replace rows as they complete
++                        val remaining = deferred.withIndex().toMutableList()
++                        while (remaining.isNotEmpty()) {
++                            val (rowIndex, rowData) =
++                                select {
++                                    // "Return" the first remaining that is completed
++                                    remaining
++                                        .forEach { (rowIndex, deferred) ->
++                                            deferred.onAwait { rowIndex to it }
++                                        }
++                                }
++                            Timber.v("Got row data index=%s", rowIndex)
++                            remaining.removeIf { it.index == rowIndex }
++                            currentCoroutineContext().ensureActive()
++                            if (serverRepository.current.value != snapshot) throw CancellationException("Session changed")
++                            _state.update { state ->
++                                val newRows =
++                                    state.homeRows.toMutableList().apply {
++                                        set(rowIndex, rowData)
+                                     }
++                                state.copy(
++                                    homeRows = newRows,
++                                )
+                             }
+-                        Timber.v("Got row data index=%s", rowIndex)
+-                        remaining.removeIf { it.index == rowIndex }
+-                        _state.update { state ->
+-                            val newRows =
+-                                state.homeRows.toMutableList().apply {
+-                                    set(rowIndex, rowData)
+-                                }
+-                            state.copy(
+-                                homeRows = newRows,
++                        }
++                        _state.update {
++                            it.copy(
++                                loadingState = LoadingState.Success,
++                                refreshState = LoadingState.Success,
++                            )
++                        }
++                    } else {
++                        val rows = deferred.awaitAll()
++                        currentCoroutineContext().ensureActive()
++                        if (serverRepository.current.value != snapshot) throw CancellationException("Session changed")
++                        Timber.v("Got all rows")
++                        _state.update {
++                            it.copy(
++                                loadingState = LoadingState.Success,
++                                refreshState = LoadingState.Success,
++                                homeRows = rows,
+                             )
+                         }
+-                    }
+-                    _state.update {
+-                        it.copy(
+-                            loadingState = LoadingState.Success,
+-                            refreshState = LoadingState.Success,
+-                        )
+-                    }
+-                } else {
+-                    val rows = deferred.awaitAll()
+-                    Timber.v("Got all rows")
+-                    _state.update {
+-                        it.copy(
+-                            loadingState = LoadingState.Success,
+-                            refreshState = LoadingState.Success,
+-                            homeRows = rows,
+-                        )
                      }
                  }
 +                DragonDiagnostics.finish(DragonDiagnostics.Stage.HOME, diagStart)
@@ -1359,11 +2142,27 @@ index d02ba9073c7598d55f4a7e95e94217708ec95abc..b13d93e1c953ce44dbf1abbb15fe1dfb
                  Timber.e(ex, "Exception during home page loading")
                  if (state.value.loadingState == LoadingState.Success) {
                      showToast(context, "Error refreshing home: ${ex.localizedMessage}")
+@@ -305,6 +353,7 @@ class HomeViewModel
+         }
+ 
+         fun updateBackdrop(item: BaseItem) {
++            if (item.isDragonStudioGroup()) return
+             viewModelScope.launchIO {
+                 backdropService.submit(item)
+             }
+@@ -359,6 +408,7 @@ data class HomeState(
+     val refreshState: LoadingState,
+     val homeRows: List<HomeRowLoadingState>,
+     val settings: HomePageResolvedSettings,
++    val fromHss: Boolean = false,
+ ) {
+     companion object {
+         val EMPTY =
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/preferences/PreferencesContent.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/preferences/PreferencesContent.kt
-index e30484a4cdfce4f6a95e1507ad93af5aa22477ee..3eca32082b5fda8c1ae4326cc91b8afb98c1e50f 100644
+index e30484a4cdfce4f6a95e1507ad93af5aa22477ee..5a160d6118980588b01874458f52a908de7dc59b 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/preferences/PreferencesContent.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/ui/preferences/PreferencesContent.kt
-@@ -41,12 +41,15 @@ import androidx.compose.ui.res.stringResource
+@@ -41,12 +41,16 @@ import androidx.compose.ui.res.stringResource
  import androidx.compose.ui.text.style.TextAlign
  import androidx.compose.ui.unit.dp
  import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -1376,10 +2175,11 @@ index e30484a4cdfce4f6a95e1507ad93af5aa22477ee..3eca32082b5fda8c1ae4326cc91b8afb
  import coil3.imageLoader
 +import com.github.damontecres.wholphin.BuildConfig
 +import com.github.damontecres.wholphin.dragon.DragonDiagnostics
++import com.github.damontecres.wholphin.dragon.HssStatus
  import com.github.damontecres.wholphin.R
  import com.github.damontecres.wholphin.preferences.AppPreference
  import com.github.damontecres.wholphin.preferences.AppPreferences
-@@ -115,6 +118,7 @@ fun PreferencesContent(
+@@ -115,6 +119,7 @@ fun PreferencesContent(
      val currentUser by viewModel.currentUser.collectAsState()
      var showPinFlow by remember { mutableStateOf(false) }
      var showVersionDialog by remember { mutableStateOf(false) }
@@ -1387,7 +2187,7 @@ index e30484a4cdfce4f6a95e1507ad93af5aa22477ee..3eca32082b5fda8c1ae4326cc91b8afb
      val players by viewModel.externalPlayers.collectAsState()
      val serverSupported by viewModel.serverSupported.collectAsState()
      val serverVersionMessage =
-@@ -144,11 +148,6 @@ fun PreferencesContent(
+@@ -144,11 +149,6 @@ fun PreferencesContent(
  
      val updateState by updateVM.state.collectAsState()
      val release = updateState.release
@@ -1399,7 +2199,7 @@ index e30484a4cdfce4f6a95e1507ad93af5aa22477ee..3eca32082b5fda8c1ae4326cc91b8afb
  
      val movementSounds = false
      val installedVersion = updateVM.currentVersion
-@@ -349,38 +348,21 @@ fun PreferencesContent(
+@@ -349,38 +349,21 @@ fun PreferencesContent(
                                      )
                                  }
  
@@ -1448,12 +2248,13 @@ index e30484a4cdfce4f6a95e1507ad93af5aa22477ee..3eca32082b5fda8c1ae4326cc91b8afb
                                          interactionSource = interactionSource,
                                          modifier = focusModifier,
                                      )
-@@ -761,6 +743,27 @@ fun PreferencesContent(
+@@ -761,6 +744,38 @@ fun PreferencesContent(
              },
          )
      }
 +    if (showDiagnostics) {
 +        val samples by DragonDiagnostics.samples.collectAsState()
++        val homeSource by DragonDiagnostics.homeSource.collectAsState()
 +        ScrollableDialog(onDismissRequest = { showDiagnostics = false }) {
 +            item {
 +                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1467,6 +2268,16 @@ index e30484a4cdfce4f6a95e1507ad93af5aa22477ee..3eca32082b5fda8c1ae4326cc91b8afb
 +                        else stringResource(if (sample.success) R.string.dragon_diag_ok else R.string.dragon_diag_error, sample.milliseconds)
 +                        Text(stringResource(stage.title) + ": " + value)
 +                    }
++                    val sourceStr = when (homeSource) {
++                        HssStatus.ACTIVE -> R.string.dragon_hss_active
++                        HssStatus.PARTIAL -> R.string.dragon_hss_partial
++                        HssStatus.ABSENT -> R.string.dragon_hss_absent
++                        HssStatus.DISABLED -> R.string.dragon_hss_disabled
++                        HssStatus.EMPTY -> R.string.dragon_hss_empty
++                        HssStatus.FAILED -> R.string.dragon_hss_failed
++                        HssStatus.NOT_CHECKED -> R.string.dragon_diag_not_measured
++                    }
++                    Text(stringResource(R.string.dragon_hss_source, stringResource(sourceStr)))
 +                    Text(stringResource(R.string.dragon_diag_local))
 +                    Button(onClick = { showDiagnostics = false }) { Text(stringResource(android.R.string.ok)) }
 +                }
@@ -1998,6 +2809,18 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..652f043d87d84c32aca35a66ce5d716e
      // LoadingState for while adding/switching users
      val switchUserState: LoadingState = LoadingState.Pending,
      val loginAttempts: Int = 0,
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/util/LoadingState.kt b/app/src/main/java/com/github/damontecres/wholphin/util/LoadingState.kt
+index 7c6182903b0a370fadd0ec4fdb0fdfc9effb988b..803bb74954da44f3594dcc9a6d165fa7b83a3c2f 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/util/LoadingState.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/util/LoadingState.kt
+@@ -68,6 +68,7 @@ sealed interface HomeRowLoadingState {
+         val viewOptions: HomeRowViewOptions = HomeRowViewOptions(),
+         val rowType: HomeRowConfig? = null,
+         val showViewMore: Boolean = true,
++        val allowDetailsMenu: Boolean = true,
+     ) : HomeRowLoadingState
+ 
+     data class Error(
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/util/Version.kt b/app/src/main/java/com/github/damontecres/wholphin/util/Version.kt
 index d3248935a4e51e4ed74a20ba727f31658a5ef7ca..17f6741846cbec168cd1e60cbe1c39a7feebd108 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/util/Version.kt
@@ -2091,10 +2914,10 @@ index 0000000000000000000000000000000000000000..1d6646391fae78898ba83a19ea7c56e8
 +</vector>
 diff --git a/app/src/main/res/values-fr/dragon_strings.xml b/app/src/main/res/values-fr/dragon_strings.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..7e2cce1e77433a48cdff8c7c5a043e0ee3a089e5
+index 0000000000000000000000000000000000000000..cfd13d1cea69688ec805071e6182887a73bf23f6
 --- /dev/null
 +++ b/app/src/main/res/values-fr/dragon_strings.xml
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,40 @@
 +<resources>
 +    <string name="dragon_who_watches">Qui regarde ?</string>
 +    <string name="dragon_other_account">Changer de compte</string>
@@ -2127,6 +2950,13 @@ index 0000000000000000000000000000000000000000..7e2cce1e77433a48cdff8c7c5a043e0e
 +    <string name="dragon_diag_ok">%1$d ms · OK</string>
 +    <string name="dragon_diag_error">%1$d ms · Échec</string>
 +    <string name="dragon_diag_local">Mesures de la session en cours. Aucune donnée envoyée.</string>
++    <string name="dragon_hss_source">Source de l’accueil : %1$s</string>
++    <string name="dragon_hss_active">Home Screen Sections</string>
++    <string name="dragon_hss_partial">Home Screen Sections (sections indisponibles)</string>
++    <string name="dragon_hss_absent">Jellyfin natif (plugin absent)</string>
++    <string name="dragon_hss_disabled">Jellyfin natif (HSS désactivé)</string>
++    <string name="dragon_hss_empty">Jellyfin natif (aucune section HSS exploitable)</string>
++    <string name="dragon_hss_failed">Jellyfin natif (HSS indisponible)</string>
 +</resources>
 diff --git a/app/src/main/res/values-fr/strings.xml b/app/src/main/res/values-fr/strings.xml
 index d3e770842454614abf98253d717cd0a0ac94f10d..78b6950dbba934f3b535d1a8811e0b5604cc82f2 100644
@@ -2154,10 +2984,10 @@ index d3e770842454614abf98253d717cd0a0ac94f10d..78b6950dbba934f3b535d1a8811e0b56
      <string name="discover_movies">Parcourir les films</string>
 diff --git a/app/src/main/res/values/dragon_strings.xml b/app/src/main/res/values/dragon_strings.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..bb9d027a8456178ea7db3300697a0da2b401d16d
+index 0000000000000000000000000000000000000000..7edca5d8a6192b159a3002a1ac5ba56a2febada8
 --- /dev/null
 +++ b/app/src/main/res/values/dragon_strings.xml
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,40 @@
 +<resources>
 +    <string name="dragon_who_watches">Who is watching?</string>
 +    <string name="dragon_other_account">Use another account</string>
@@ -2190,6 +3020,13 @@ index 0000000000000000000000000000000000000000..bb9d027a8456178ea7db3300697a0da2
 +    <string name="dragon_diag_ok">%1$d ms · OK</string>
 +    <string name="dragon_diag_error">%1$d ms · Failed</string>
 +    <string name="dragon_diag_local">Current session measurements. No data is sent.</string>
++    <string name="dragon_hss_source">Home source: %1$s</string>
++    <string name="dragon_hss_active">Home Screen Sections</string>
++    <string name="dragon_hss_partial">Home Screen Sections (some rows unavailable)</string>
++    <string name="dragon_hss_absent">Native Jellyfin (plugin not installed)</string>
++    <string name="dragon_hss_disabled">Native Jellyfin (HSS disabled)</string>
++    <string name="dragon_hss_empty">Native Jellyfin (no usable HSS rows)</string>
++    <string name="dragon_hss_failed">Native Jellyfin (HSS unavailable)</string>
 +</resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
 index cf49b425259b76cb9ab260c2bcf2f780ca006d4f..b23ecafc84948036cec02ce96ce6156da3cfb921 100644
@@ -2506,7 +3343,7 @@ index 0000000000000000000000000000000000000000..976b9bbe437961ccb9b5386568a49f16
 +}
 diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonRegressionTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonRegressionTest.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..5a83c9795ae56259c4ededc4561338d8a64927fa
+index 0000000000000000000000000000000000000000..f254530e00391a86924fba312259fd3bcdd22076
 --- /dev/null
 +++ b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonRegressionTest.kt
 @@ -0,0 +1,77 @@
@@ -2535,11 +3372,11 @@ index 0000000000000000000000000000000000000000..5a83c9795ae56259c4ededc4561338d8
 +    fun installedAlphaVersionCanBeParsedForSettingsAndUpgrade() {
 +        assertFalse("DEV APK must use non-debug runtime settings", BuildConfig.DEBUG)
 +        assertEquals("v0.1.0-alpha02", Version.fromString("0.1.0-alpha02").toString())
-+        assertEquals("v0.1.1-alpha01", Version.fromString(BuildConfig.VERSION_NAME).toString())
++        assertEquals("v0.2.0-alpha01", Version.fromString(BuildConfig.VERSION_NAME).toString())
 +        val old = Version.fromString("0.1.0-alpha02")
 +        val next = Version.fromString(BuildConfig.VERSION_NAME)
 +        assertTrue(next.isGreaterThan(old))
-+        assertTrue(Version.fromString("0.1.1").isGreaterThan(next))
++        assertTrue(Version.fromString("0.2.0").isGreaterThan(next))
 +        assertTrue(Version.fromString("v1.1.2-15-gabcdef").isGreaterThan(Version.fromString("1.1.2")))
 +        assertEquals("v1.1.2-15-gabcdef", Version.fromString("v1.1.2-15-gabcdef").toString())
 +        assertNull(Version.tryFromString("0.1.0-alphaINVALID"))
@@ -2557,7 +3394,7 @@ index 0000000000000000000000000000000000000000..5a83c9795ae56259c4ededc4561338d8
 +        every { context.packageManager } returns pm
 +        val updater = UpdateChecker(context, OkHttpClient())
 +        val updateViewModel = UpdateViewModel(mockk(), updater, mockk())
-+        assertEquals("v0.1.1-alpha01", updateViewModel.currentVersion.toString())
++        assertEquals("v0.2.0-alpha01", updateViewModel.currentVersion.toString())
 +        val upgrade = AppUpgradeHandler(context, mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), mockk())
 +        assertEquals(updateViewModel.currentVersion, upgrade.currentVersion)
 +    }
@@ -2674,5 +3511,203 @@ index 0000000000000000000000000000000000000000..28c3949693c10e068f901639cdf45930
 +        assertFalse(accepted(archive = setOf(cert, hash)))
 +        assertFalse(accepted(installed = emptySet()))
 +        assertFalse(accepted(published = hash))
++    }
++}
+diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/HomeScreenSectionsTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/HomeScreenSectionsTest.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..17ebea18b65bfa98c3a8702b0be3c2a5c9fbc29a
+--- /dev/null
++++ b/app/src/test/java/com/github/damontecres/wholphin/dragon/HomeScreenSectionsTest.kt
+@@ -0,0 +1,192 @@
++package com.github.damontecres.wholphin.dragon
++
++import com.sun.net.httpserver.HttpServer
++import kotlinx.coroutines.runBlocking
++import okhttp3.OkHttpClient
++import org.jellyfin.sdk.model.ClientInfo
++import org.jellyfin.sdk.model.DeviceInfo
++import org.junit.Assert.*
++import org.junit.Test
++import java.net.InetSocketAddress
++import java.net.URLDecoder
++import java.util.UUID
++import java.util.concurrent.CopyOnWriteArrayList
++
++/** Fixtures reproduce the HomeScreenController and Studio Collections contracts, using real local HTTP. */
++class HomeScreenSectionsTest {
++    private val id = UUID.fromString("8e3cdfa5-79a8-4bb9-bd9a-0e96b7dc974a")
++    private val secondId = UUID.fromString("76cdfa5a-79a8-4bb9-bd9a-0e96b7dc974b")
++    private val groupId = "c73e497d-5362-4c43-9505-c63f1c1eaa02"
++    private val sections = """{"Items":[
++        {"Section":"CollectionShuffleSection","DisplayText":"Collections aléatoires","OrderIndex":8,"ViewMode":"Portrait","DisplayTitleText":false},
++        {"Section":"Genre","DisplayText":"Comédies","OrderIndex":4,"AdditionalData":"a & b / c","ViewMode":1},
++        {"Section":"Genre","DisplayText":"Aventure","OrderIndex":4,"AdditionalData":"Adventure","ViewMode":"Square"},
++        {"Section":"$groupId","DisplayText":"Studio Collections","OrderIndex":6}
++        ],"TotalRecordCount":4}"""
++    private val items = """{"Items":[{"Id":"$id","Name":"Film de test","Type":"Movie"},{"Id":"$secondId","Name":"Série","Type":"Series"}],"TotalRecordCount":2}"""
++    private data class Call(val path: String, val query: String, val auth: String?)
++    private data class Reply(val status: Int = 200, val body: String = "{}", val location: String? = null)
++    private fun server(handler: (Call) -> Reply, block: suspend (HomeScreenSectionsApi, String, List<Call>) -> Unit) {
++        val calls = CopyOnWriteArrayList<Call>()
++        val http = OkHttpClient()
++        val srv = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
++        srv.createContext("/") { exchange ->
++            val call = Call(exchange.requestURI.path,
++                URLDecoder.decode(exchange.requestURI.rawQuery.orEmpty(), "UTF-8"),
++                exchange.requestHeaders.getFirst("Authorization"))
++            calls.add(call)
++            val reply = handler(call)
++            reply.location?.let { exchange.responseHeaders.set("Location", it) }
++            val bytes = reply.body.toByteArray(Charsets.UTF_8)
++            exchange.responseHeaders.set("Content-Type", "application/json")
++            exchange.sendResponseHeaders(reply.status, bytes.size.toLong())
++            exchange.responseBody.use { it.write(bytes) }
++            exchange.close()
++        }
++        srv.start()
++        try {
++            val api = HomeScreenSectionsApi(http, ClientInfo(name = "Dragon TV", version = "0.2.0-alpha01"),
++                DeviceInfo(id = "qa-device", name = "QA TV"))
++            runBlocking { block(api, "http://127.0.0.1:${srv.address.port}/jellyfin", calls) }
++        } finally {
++            srv.stop(0)
++            http.connectionPool.evictAll()
++            http.dispatcher.executorService.shutdown()
++        }
++    }
++
++    @Test fun activeProfileAndExactOrderedSectionsThroughHttp() {
++        server({ call ->
++            when (call.path) {
++                "/jellyfin/HomeScreen/Meta" -> Reply(body = """{"Enabled":false,"AllowUserOverride":true}""")
++                "/jellyfin/DisplayPreferences/usersettings" -> Reply(body = """{"CustomPrefs":{"useModularHome":"true"}}""")
++                "/jellyfin/HomeScreen/Sections" -> Reply(body = sections)
++                "/jellyfin/HomeScreen/Section/Genre" -> Reply(body = items)
++                else -> Reply(404)
++            }
++        }) { api, url, calls ->
++            val session = HssSession(url, secondId, "active-profile-token")
++            val layout = api.layout(session, "fr-FR")
++            assertEquals(HssStatus.ACTIVE, layout.status)
++            assertEquals(listOf("Comédies","Aventure","Studio Collections","Collections aléatoires"), layout.sections.map { it.title })
++            assertEquals(listOf("landscape","square","landscape","portrait"), layout.sections.map { it.viewMode })
++            assertFalse(layout.sections.last().showTitles)
++            assertTrue(layout.sections[2].studioGroups)
++            val loaded = api.items(session, layout.sections.first(), "fr-FR", 1)
++            assertEquals(1, loaded.size)
++            assertEquals(id, loaded.first().id)
++            assertTrue(calls.all { it.auth!!.contains("active-profile-token") })
++            assertTrue(calls.filter { it.path != "/jellyfin/HomeScreen/Meta" }.all { it.query.contains(secondId.toString()) })
++            assertTrue(calls.last().query.contains("AdditionalData=a & b / c"))
++            assertTrue(calls.last().query.contains("Language=fr-FR"))
++        }
++    }
++
++    @Test fun absenceDisabledOverrideAndFailureFallBackWithoutFetchingContent() {
++        val fixtures = listOf(
++            Reply(404) to HssStatus.ABSENT,
++            Reply(body = """{"enabled":false,"allowUserOverride":false}""") to HssStatus.DISABLED,
++            Reply(503) to HssStatus.FAILED,
++            Reply(body = """{"unexpected":"contract"}""") to HssStatus.FAILED,
++            Reply(302, location = "/different-origin") to HssStatus.FAILED,
++        )
++        for ((reply, status) in fixtures) {
++            server({ reply }) { api, url, calls ->
++                assertEquals(status, api.layout(HssSession(url, id, "token"), "fr").status)
++                assertEquals(1, calls.size)
++                assertTrue(calls.single().path.endsWith("/Meta"))
++            }
++        }
++        server({ call ->
++            if (call.path.endsWith("/Meta")) Reply(body = """{"Enabled":true,"AllowUserOverride":true}""")
++            else Reply(body = """{"CustomPrefs":{"useModularHome":"false"}}""")
++        }) { api, url, calls ->
++            assertEquals(HssStatus.DISABLED, api.layout(HssSession(url, id, "token"), "fr").status)
++            assertEquals(2, calls.size)
++        }
++    }
++
++    @Test fun nativeHomeLoaderPreservesOrderAndKeepsWorkingRowsOnFailure() {
++        server({ call ->
++            when (call.path) {
++                "/jellyfin/HomeScreen/Meta" -> Reply(body = """{"Enabled":true}""")
++                "/jellyfin/HomeScreen/Sections" -> Reply(body = """{"Items":[
++                    {"Section":"CollectionShuffleSection","DisplayText":"Collections","OrderIndex":9},
++                    {"Section":"Unavailable","DisplayText":"Unavailable","OrderIndex":2},
++                    {"Section":"Genre","DisplayText":"Aventure","OrderIndex":1},
++                    {"Section":"DiscoverMovies","DisplayText":"Not native","OrderIndex":5}
++                ]}""")
++                "/jellyfin/HomeScreen/Section/Genre", "/jellyfin/HomeScreen/Section/CollectionShuffleSection" -> Reply(body = items)
++                else -> Reply(503)
++            }
++        }) { api, url, calls ->
++            val home = DragonHssHome(api).load(HssSession(url, secondId, "active-profile-token"), "fr", 5)
++            assertEquals(HssStatus.PARTIAL, home.status)
++            assertEquals(2, home.rows.size)
++            assertEquals(listOf(id, secondId), home.rows.first().items.map { it?.id })
++            assertTrue(home.rows.all { !it.showViewMore })
++            assertTrue(calls.none { it.path.endsWith("DiscoverMovies") })
++        }
++    }
++
++    @Test fun nativeHomeLoaderReturnsNoRowsWhenPluginMissingOrEmpty() {
++        server({ Reply(404) }) { api, url, _ ->
++            val home = DragonHssHome(api).load(HssSession(url, id, "token"), "fr", 5)
++            assertEquals(HssStatus.ABSENT, home.status)
++            assertTrue(home.rows.isEmpty())
++        }
++        server({ call ->
++            if (call.path.endsWith("/Meta")) Reply(body = """{"Enabled":true}""")
++            else Reply(body = """{"Items":[]}""")
++        }) { api, url, _ ->
++            val home = DragonHssHome(api).load(HssSession(url, id, "token"), "fr", 5)
++            assertEquals(HssStatus.EMPTY, home.status)
++            assertTrue(home.rows.isEmpty())
++        }
++    }
++
++    @Test fun sectionTypesAreBoundedAndUnsafeRoutesIgnored() {
++        val parsed = HssContract.sections(HssContract.obj("""{"items":[
++            {"section":"https://other.invalid/token","displayText":"bad"},
++            {"section":"../Items","displayText":"bad"},
++            {"section":"DiscoverMovies","displayText":"External"},
++            {"section":"UpcomingSeries","displayText":"External"},
++            {"section":"MyRequests","displayText":"External"},
++            {"section":"MyMedia","viewMode":3,"orderIndex":0}
++            ]}"""))
++        assertEquals(4, parsed.size)
++        assertEquals("small", parsed.first().viewMode)
++        assertTrue(parsed.drop(1).all { it.webOnly })
++        assertTrue(HssContract.sections(HssContract.obj("""{"Items":[]}""")).isEmpty())
++    }
++
++    @Test fun studioSlotUsesGroupSnapshotAndUserScopedMediaQuery() {
++        val studio = """{"groups":[
++            {"id":"$groupId","name":"Marvel","studioIds":["$id","$secondId"],"visible":true,"logoMode":"default","preset":"marvel-studios"},
++            {"id":"$secondId","name":"Masqué","studioIds":["$id"],"visible":false}
++            ],"settings":{"sectionTitle":"Studios","showCounts":true,"hideEmptyGroups":true}}"""
++        server({ call ->
++            when (call.path) {
++                "/jellyfin/StudioCollections/home" -> Reply(body = studio)
++                "/jellyfin/Items" -> Reply(body = items)
++                else -> Reply(404)
++            }
++        }) { api, url, calls ->
++            val session = HssSession(url, id, "token")
++            val result = api.studios(session)
++            assertEquals("Studios", result.title)
++            assertTrue(result.showCounts && result.hideEmpty)
++            assertEquals(1, result.groups.size)
++            val group = result.groups.single()
++            assertEquals(listOf(id, secondId), group.studioIds)
++            assertEquals("$url/StudioCollections/preset/marvel-studios/logo", HssContract.studioLogo(url, group))
++            assertEquals(2, api.studioCount(session, group, true))
++            assertTrue(calls.last().query.contains("StudioIds=$id,$secondId"))
++            assertTrue(calls.last().query.contains("UserId=$id"))
++            assertTrue(calls.last().query.contains("IncludeItemTypes=Movie,Series"))
++            assertNull(HssContract.studioLogo(url, group.copy(logoMode = "url", logo = "https://user:pass@example.com/logo.png")))
++            assertNull(HssContract.studioLogo(url, group.copy(logoMode = "default", preset = "../unsafe")))
++            assertNull(HssContract.studioLogo(url, group.copy(logoMode = "none")))
++        }
 +    }
 +}

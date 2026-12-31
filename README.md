@@ -1,8 +1,18 @@
-# Dragon TV 0.1.1-alpha01
+# Dragon TV 0.2.0-alpha01
 
-**Statut : version de développement.** L'alpha03 (0.1.0) a été validée sur une TV par le testeur. Le lot 0.1.1 fiabilise les installations et prépare la validation des performances, sans modifier la navigation ou les sections d'accueil.
+**Statut : version de développement.** La 0.1.1-alpha01 avec signature permanente a été validée sur une TV par le testeur. La 0.2.0 synchronise l'accueil natif avec Home Screen Sections.
 
 Application Android TV / Google TV dérivée de Wholphin. Base : [Wholphin v1.1.2](https://github.com/damontecres/Wholphin/tree/v1.1.2), commit `c530f5c5f6092880fb21ab29b4f300a74aa66b3b`. Licence GPL-2.0 : voir LICENSE et le dépôt source amont. Les noms, crédits et licences amont sont conservés dans le code. L'application a un identifiant indépendant (`fr.dragon.tv.debug` en debug, `fr.dragon.tv` en release).
+
+## Nouveautés 0.2.0-alpha01
+
+- Synchronisation de l'accueil natif avec [Home Screen Sections 3.0.4.0](https://github.com/IAmParadox27/jellyfin-plugin-home-sections/tree/3.0.4.0) : titres, ordre, formats des cartes, affichage des titres, menu de détails et préférence d'activation du profil. Requêtes en lecture seule sous l'identité et le jeton du profil Jellyfin actif.
+- Les sections renvoyant des médias Jellyfin (dont Collection Shuffle) s'affichent sans traitement spécifique. Studio Collections : traitement natif des groupes configurés, ordre, logos locaux/prédéfinis ou HTTPS, groupes vides et compteurs selon les réglages du serveur ; navigation par studios et droits du profil actif. Compteur combiné films et séries. Pas de vidéo au survol ni de reproduction des pages JavaScript.
+- Repli sur l'accueil Jellyfin natif si le plugin est absent, désactivé, indisponible ou ne fournit aucune section exploitable. Les sections web uniquement ou en erreur sont omises si d'autres sections fonctionnent.
+- Chargement parallèle borné, 80 sections maximum, limite locale de médias par rangée (maximum 100), délais maximaux et annulation au changement de profil. Les sections HSS n'ont pas de bouton « Voir plus » générique ; le cache serveur HSS reste géré par le plugin.
+- Diagnostic local : source et état de l'accueil. Les réglages locaux restent disponibles pour le mode de secours. Les pages Discover, Upcoming et MyRequests ne sont pas couvertes par ce lot.
+- Mise à jour depuis la 0.1.1-alpha01 signée avec le même certificat, sans désinstallation et sans perte intentionnelle des réglages.
+- Tests HTTP du contrat HSS, de l'ordre des sections, du repli, du profil actif, des groupes Studio Collections et des erreurs partielles.
 
 ## Nouveautés 0.1.1-alpha01
 
@@ -50,7 +60,7 @@ Sur Linux, avec Git, Java 21 et SDK Android (consulter le catalogue `gradle/libs
 ```bash
 bash scripts/apply.sh
 cd wholphin
-./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --tests '*DragonUpdateTest' --no-daemon
+./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --tests '*DragonUpdateTest' --tests '*HomeScreenSectionsTest' --no-daemon
 ./gradlew :app:assembleDefaultDebug --no-daemon
 ```
 
@@ -77,13 +87,13 @@ Le workflow `.github/workflows/build.yml` reprend ces opérations sur un runner 
 - Vérification des SHA des fichiers amont lus par rapport à l'arbre Git du tag.
 - Application du diff Git à une copie locale des fichiers source amont concernés ; vérification octet par octet du résultat.
 - Validation XML des ressources modifiées et contrôle syntaxique du script Bash.
-- Les CI alpha01 et alpha02 ont réussi ; l'alpha02 a été installée et utilisée sur une TV. Les tests HTTP de Bonfire ont réussi dans la branche QA alpha02. Pour l'alpha03, vérifications locales de l'application du correctif et des ressources XML ; tests et compilation via CI. L'alpha03 a été validée sur la télévision du testeur. Les [tests de régression et la compilation de la 0.1.1 ont réussi](https://github.com/floxiby/DragonTV/actions/runs/52856936330), avec vérification de l’APK optimisé. Ce premier essai n’a pas publié d’APK : la clé permanente restait à configurer. La validation d'installation et de mise à jour réelle reste à effectuer.
+- Les CI alpha01 et alpha02 ont réussi ; l'alpha02 a été installée et utilisée sur une TV. Les tests HTTP de Bonfire ont réussi dans la branche QA alpha02. Pour l'alpha03, vérifications locales de l'application du correctif et des ressources XML ; tests et compilation via CI. L'alpha03 a été validée sur la télévision du testeur. Les [tests de régression et la compilation de la 0.1.1 ont réussi](https://github.com/floxiby/DragonTV/actions/runs/52856936330), avec vérification de l’APK optimisé. Ce premier essai n’a pas publié d’APK : la clé permanente restait à configurer. La [publication signée 0.1.1-alpha01](https://github.com/floxiby/DragonTV/actions/runs/52929832683) a ensuite réussi et l'installation sur la télévision a été validée. Les tests de la 0.2.0 sont exécutés avant publication ; la validation sur TV reste nécessaire.
 
 ## Roadmap validée
 
 - 0.1.0 : sélecteur Bonfire et expérience de base, lecture native, tests et stabilisation. Validée (alpha03).
-- 0.1.1 : signature permanente, mise à jour intégrée et diagnostic local.
-- 0.2.0 : synchronisation Home Screen Sections et repli sur l'accueil natif ; Studio Collections / Collection Shuffle.
+- 0.1.1 : signature permanente, mise à jour intégrée et diagnostic local. Validée (alpha01).
+- 0.2.0 : synchronisation Home Screen Sections et repli sur l'accueil natif ; Studio Collections / Collection Shuffle. En validation (alpha01).
 - 0.3.0 : peau graphique et navigation améliorées.
 - 0.4.0 : Watch Control / Watch Finder.
 - 0.5.0 : Media Support.
