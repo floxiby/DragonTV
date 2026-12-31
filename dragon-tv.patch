@@ -4920,10 +4920,10 @@ index 0000000000000000000000000000000000000000..3a70ed7878fa4fb4690246bc99d8c169
 +}
 diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonRegressionTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonRegressionTest.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..86ffb84eef01f3a83ab6d2f1aa1e6ebb90f6b2ef
+index 0000000000000000000000000000000000000000..f4426498e32fd59a1f6de8d535efd9cbc25f9026
 --- /dev/null
 +++ b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonRegressionTest.kt
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,103 @@
 +package com.github.damontecres.wholphin.dragon
 +
 +import android.content.Context
@@ -4952,13 +4952,20 @@ index 0000000000000000000000000000000000000000..86ffb84eef01f3a83ab6d2f1aa1e6ebb
 +    fun installedAlphaVersionCanBeParsedForSettingsAndUpgrade() {
 +        assertFalse("DEV APK must use non-debug runtime settings", BuildConfig.DEBUG)
 +        assertEquals("v0.1.0-alpha02", Version.fromString("0.1.0-alpha02").toString())
-+        assertEquals("v0.3.0-alpha01", Version.fromString(BuildConfig.VERSION_NAME).toString())
++        // The workflow independently verifies the exact APK version. Here we verify
++        // the installed version is parsed and normalized, regardless of the next release number.
 +        val old = Version.fromString("0.1.0-alpha02")
 +        val next = Version.fromString(BuildConfig.VERSION_NAME)
++        assertEquals("v${BuildConfig.VERSION_NAME.removePrefix("v")}", next.toString())
 +        assertTrue(next.isGreaterThan(old))
 +        assertTrue(next.isGreaterThan(Version.fromString("0.2.0-alpha01")))
 +        assertTrue(next.isGreaterThan(Version.fromString("0.2.0-alpha02")))
-+        assertTrue(Version.fromString("0.3.0").isGreaterThan(next))
++        assertTrue(next.isAtLeast(Version.fromString("0.3.0-alpha01")))
++        if (next.alphaNumber != null) {
++            assertTrue(Version(next.major, next.minor, next.patch).isGreaterThan(next))
++        }
++        // Keep the historical alpha/stable comparison covered independently.
++        assertTrue(Version.fromString("0.3.0").isGreaterThan(Version.fromString("0.3.0-alpha01")))
 +        assertTrue(Version.fromString("v1.1.2-15-gabcdef").isGreaterThan(Version.fromString("1.1.2")))
 +        assertEquals("v1.1.2-15-gabcdef", Version.fromString("v1.1.2-15-gabcdef").toString())
 +        assertNull(Version.tryFromString("0.1.0-alphaINVALID"))
@@ -4990,7 +4997,7 @@ index 0000000000000000000000000000000000000000..86ffb84eef01f3a83ab6d2f1aa1e6ebb
 +        every { context.packageManager } returns pm
 +        val updater = UpdateChecker(context, OkHttpClient())
 +        val updateViewModel = UpdateViewModel(mockk(), updater, mockk())
-+        assertEquals("v0.3.0-alpha01", updateViewModel.currentVersion.toString())
++        assertEquals("v${BuildConfig.VERSION_NAME.removePrefix("v")}", updateViewModel.currentVersion.toString())
 +        val upgrade = AppUpgradeHandler(context, mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), mockk())
 +        assertEquals(updateViewModel.currentVersion, upgrade.currentVersion)
 +    }
