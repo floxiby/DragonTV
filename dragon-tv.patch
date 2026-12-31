@@ -1145,6 +1145,1009 @@ index 0000000000000000000000000000000000000000..06a129168dc078cde67385e8044a8767
 +    onBonfireStatus(enabled)
 +    return if (enabled && loadProfiles()) emptyList() else loadPublicUsers()
 +}
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchApi.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchApi.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..00cfbf0a872e1ec52a739e853baa7f312e1f2b95
+--- /dev/null
++++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchApi.kt
+@@ -0,0 +1,317 @@
++package com.github.damontecres.wholphin.dragon
++
++import com.github.damontecres.wholphin.data.CurrentUser
++import com.github.damontecres.wholphin.services.hilt.StandardOkHttpClient
++import kotlinx.coroutines.suspendCancellableCoroutine
++import kotlinx.serialization.Serializable
++import kotlinx.serialization.json.Json
++import okhttp3.Call
++import okhttp3.Callback
++import okhttp3.MediaType.Companion.toMediaType
++import okhttp3.OkHttpClient
++import okhttp3.Request
++import okhttp3.RequestBody.Companion.toRequestBody
++import okhttp3.Response
++import org.jellyfin.sdk.api.client.util.AuthorizationHeaderBuilder
++import org.jellyfin.sdk.model.ClientInfo
++import org.jellyfin.sdk.model.DeviceInfo
++import java.io.ByteArrayOutputStream
++import java.io.IOException
++import java.util.UUID
++import java.util.concurrent.TimeUnit
++import javax.inject.Inject
++import javax.inject.Singleton
++import kotlin.coroutines.resume
++import kotlin.coroutines.resumeWithException
++
++/** Immutable session. No access token is included in diagnostic strings or navigation. */
++internal data class WatchSession(val serverId: UUID, val server: String, val userId: UUID, val token: String) {
++    override fun toString() = "WatchSession(redacted)"
++    companion object {
++        fun from(current: CurrentUser?): WatchSession? {
++            current ?: return null
++            val token = current.user.accessToken?.takeIf { it.isNotBlank() } ?: return null
++            if (current.user.serverId != current.server.id) return null
++            return WatchSession(current.server.id, current.server.url, current.user.id, token)
++        }
++    }
++}
++
++internal class WatchApiException(val status: Int = 0) : IOException("Watch plugin request failed ($status)")
++
++internal fun watchGuid(value: String): UUID = try {
++    parseBonfireId(value).takeIf { it != UUID(0, 0) } ?: throw WatchApiException()
++} catch (_: Exception) { throw WatchApiException() }
++
++internal fun watchId(value: String) = watchGuid(value).toString()
++internal fun watchIds(values: List<String>, max: Int = 100_000): Set<UUID> {
++    if (values.size > max) throw WatchApiException()
++    return values.map(::watchGuid).toSet()
++}
++
++@Serializable
++internal data class WatchControlStatus(
++    val hideEnabled: Boolean,
++    val resumeEnabled: Boolean,
++    val nextUpEnabled: Boolean,
++    val progressEnabled: Boolean = false,
++    val seriesProgressEnabled: Boolean = false,
++)
++
++@Serializable
++internal data class WatchMedia(
++    val id: String,
++    val name: String? = null,
++    val type: String,
++    val year: Int? = null,
++    val seriesId: String? = null,
++    val positionTicks: Long = 0,
++    val runTimeTicks: Long? = null,
++    val played: Boolean = false,
++    val lastPlayed: String? = null,
++    val playCount: Int = 0,
++    val metadata: String? = null,
++) {
++    val uuid get() = watchGuid(id)
++    fun checked(): WatchMedia {
++        watchGuid(id); seriesId?.let(::watchGuid)
++        if (type.isBlank() || type.length > 64 || (name?.length ?: 0) > 1024) throw WatchApiException()
++        return this
++    }
++}
++
++@Serializable
++internal data class WatchDetail(
++    val media: WatchMedia,
++    val totalEpisodes: Int? = null,
++    val watchedEpisodes: Int? = null,
++    val global: Boolean,
++    val inheritedGlobal: Boolean,
++    val inheritedGlobalId: String? = null,
++    val resume: Boolean,
++    val nextUp: Boolean,
++)
++
++@Serializable
++internal data class WatchHiddenEntry(val itemId: String, val scope: String, val media: WatchMedia? = null) {
++    val id get() = watchGuid(itemId)
++}
++
++@Serializable internal data class WatchHiddenList(val items: List<WatchHiddenEntry>)
++@Serializable internal data class WatchHiddenIds(val userId: String, val itemIds: List<String>, val effectiveItemIds: List<String>)
++@Serializable internal data class WatchHomeIds(val resumeIds: List<String>, val nextUpIds: List<String>)
++@Serializable internal data class WatchChange(val itemId: String, val scope: String, val hide: Boolean)
++@Serializable internal data class WatchChangeResult(val changed: Boolean, val id: String, val scope: String)
++
++internal enum class WatchScope(val wire: String) { GLOBAL("global"), RESUME("resume"), NEXT_UP("nextUp") }
++internal data class WatchHomeFilter(val hidden: Set<UUID> = emptySet(), val resume: Set<UUID> = emptySet(), val nextUp: Set<UUID> = emptySet())
++
++@Serializable
++internal data class FinderFilters(
++    val types: List<String> = listOf("Movie", "Series"),
++    val libraries: List<String> = emptyList(),
++    val genres: List<String> = emptyList(),
++    val excludeStarted: Boolean = true,
++    val onlyUnseen: Boolean = true,
++    val skipPanel: Boolean = false,
++)
++
++@Serializable internal data class FinderParticipant(val id: String, val name: String) { val uuid get() = watchGuid(id) }
++@Serializable internal data class FinderStatus(
++    val solo: Boolean,
++    val group: Boolean,
++    val preferences: FinderFilters = FinderFilters(),
++    val participants: List<FinderParticipant> = emptyList(),
++    val userId: String,
++    val maxParticipants: Int = 16,
++)
++@Serializable internal data class FinderOptionsInput(val group: Boolean, val participants: List<String>)
++@Serializable internal data class FinderOptions(val genres: List<String> = emptyList())
++@Serializable internal data class FinderSelect(
++    val group: Boolean,
++    val participants: List<String>,
++    val filters: FinderFilters,
++    val recent: List<String> = emptyList(),
++    val references: Map<String, String>? = null,
++    val themes: List<Int> = emptyList(),
++)
++@Serializable internal data class FinderResult(
++    val results: List<WatchMedia>,
++    val recent: List<String>,
++    val participantCount: Int,
++    val engine: String,
++    val fallback: Boolean = false,
++)
++@Serializable internal data class FinderReferenceInput(val participant: String, val query: String)
++@Serializable internal data class FinderThemeInput(val participants: List<String>, val query: String)
++@Serializable internal data class FinderTheme(val id: Int, val name: String, val count: Int)
++@Serializable internal data class FinderThemeResult(val themes: List<FinderTheme>)
++
++/** Validate the server's real camelCase JSON contract and keep all mutations account-scoped. */
++internal object WatchContract {
++    val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
++    inline fun <reified T> decode(raw: String): T =
++        try { json.decodeFromString<T>(raw) } catch (_: Exception) { throw WatchApiException() }
++
++    fun finderStatus(status: FinderStatus, session: WatchSession): FinderStatus {
++        if (watchGuid(status.userId) != session.userId || status.maxParticipants !in 1..100 ||
++            status.participants.size > 100) throw WatchApiException()
++        val ids = status.participants.map { it.uuid }
++        if (ids.distinct().size != ids.size || status.participants.any { it.name.isBlank() || it.name.length > 256 } ||
++            (status.group && session.userId !in ids)) throw WatchApiException()
++        return status
++    }
++
++    fun select(input: FinderSelect, session: WatchSession): FinderSelect {
++        val people = input.participants.map(::watchId)
++        if (people.isEmpty() || people.size > 100 || people.distinct().size != people.size ||
++            session.userId.toString() !in people || (!input.group && people.size != 1) ||
++            input.filters.types.isEmpty() || input.filters.types.distinct().size != input.filters.types.size ||
++            input.filters.types.any { it != "Movie" && it != "Series" } ||
++            input.filters.libraries.isNotEmpty() || input.filters.genres.size > 50 ||
++            input.filters.genres.any { it.isBlank() || it.length > 100 } ||
++            input.recent.size > 10 || input.themes.size > 30 || input.themes.any { it <= 0 } ||
++            (!input.group && (input.references != null || input.themes.isNotEmpty()))) throw WatchApiException()
++        val refs = input.references?.entries?.associate { watchId(it.key) to watchId(it.value) }
++        if (refs != null && refs.keys != people.toSet()) throw WatchApiException()
++        val filters = if (input.group) input.filters else input.filters.copy(genres = emptyList(), excludeStarted = true)
++        return input.copy(participants = people, filters = filters, recent = input.recent.map(::watchId),
++            references = refs, themes = input.themes.distinct())
++    }
++
++    fun result(result: FinderResult, requested: FinderSelect): FinderResult {
++        if (result.participantCount != requested.participants.size ||
++            result.results.size > (if (requested.group) 10 else 1)) throw WatchApiException()
++        watchIds(result.recent, 10)
++        result.results.forEach {
++            it.checked()
++            if (it.type !in requested.filters.types || it.name.isNullOrBlank()) throw WatchApiException()
++        }
++        if (result.results.map { it.uuid }.distinct().size != result.results.size) throw WatchApiException()
++        return result
++    }
++
++    fun hidden(result: WatchHiddenIds, userId: UUID): Set<UUID> {
++        if (watchGuid(result.userId) != userId) throw WatchApiException()
++        return watchIds(result.itemIds) + watchIds(result.effectiveItemIds)
++    }
++
++    fun detail(result: WatchDetail, id: UUID): WatchDetail {
++        if (result.media.checked().uuid != id) throw WatchApiException()
++        result.inheritedGlobalId?.let(::watchGuid)
++        if (result.totalEpisodes != null && result.totalEpisodes < 0 ||
++            result.watchedEpisodes != null && result.watchedEpisodes < 0) throw WatchApiException()
++        return result
++    }
++
++    fun hiddenList(result: WatchHiddenList): List<WatchHiddenEntry> {
++        if (result.items.size > 20_000) throw WatchApiException()
++        return result.items.onEach {
++            if (it.scope != WatchScope.GLOBAL.wire ||
++                (it.media != null && it.media.checked().uuid != it.id)) throw WatchApiException()
++            watchGuid(it.itemId)
++        }.distinctBy { it.id }
++    }
++}
++
++@Singleton
++class DragonWatchApi @Inject constructor(
++    @StandardOkHttpClient http: OkHttpClient,
++    private val clientInfo: ClientInfo,
++    private val deviceInfo: DeviceInfo,
++) {
++    private val client = http.newBuilder().followRedirects(false).followSslRedirects(false)
++        .retryOnConnectionFailure(false).connectTimeout(4, TimeUnit.SECONDS)
++        .readTimeout(35, TimeUnit.SECONDS).callTimeout(40, TimeUnit.SECONDS).build()
++    private val fast = client.newBuilder().readTimeout(6, TimeUnit.SECONDS).callTimeout(7, TimeUnit.SECONDS).build()
++
++    private suspend fun call(session: WatchSession, path: List<String>, body: String? = null, slow: Boolean = false): String {
++        val url = HssContract.serverBase(session.server).newBuilder().apply { path.forEach { addPathSegment(it) } }.build()
++        if (body != null && body.toByteArray(Charsets.UTF_8).size > 16_000) throw WatchApiException()
++        val request = Request.Builder().url(url).header("Accept", "application/json")
++            .header("Authorization", AuthorizationHeaderBuilder.buildHeader(
++                clientName = clientInfo.name, clientVersion = clientInfo.version,
++                deviceId = deviceInfo.id, deviceName = deviceInfo.name, accessToken = session.token))
++            .apply { if (body != null) post(body.toRequestBody("application/json".toMediaType())) }
++            .build()
++        return suspendCancellableCoroutine { continuation ->
++            val call = (if (slow) client else fast).newCall(request)
++            continuation.invokeOnCancellation { call.cancel() }
++            call.enqueue(object : Callback {
++                override fun onFailure(call: Call, e: IOException) {
++                    if (continuation.isActive) continuation.resumeWithException(WatchApiException())
++                }
++                override fun onResponse(call: Call, response: Response) {
++                    try {
++                        val raw = response.use { r ->
++                            if (!r.isSuccessful) throw WatchApiException(r.code)
++                            val out = ByteArrayOutputStream()
++                            r.body.byteStream().use { input ->
++                                val buffer = ByteArray(8192)
++                                while (true) {
++                                    val n = input.read(buffer)
++                                    if (n < 0) break
++                                    if (out.size() + n > 4 * 1024 * 1024) throw WatchApiException()
++                                    out.write(buffer, 0, n)
++                                }
++                            }
++                            out.toString(Charsets.UTF_8.name())
++                        }
++                        if (continuation.isActive) continuation.resume(raw)
++                    } catch (e: Exception) {
++                        if (continuation.isActive) continuation.resumeWithException(
++                            if (e is WatchApiException) e else WatchApiException())
++                    }
++                }
++            })
++        }
++    }
++
++    internal suspend fun controlStatus(s: WatchSession): WatchControlStatus =
++        WatchContract.decode(call(s, listOf("WatchControl", "status")))
++    internal suspend fun finderStatus(s: WatchSession): FinderStatus =
++        WatchContract.finderStatus(WatchContract.decode(call(s, listOf("MovieNight", "status"))), s)
++    internal suspend fun hiddenList(s: WatchSession): List<WatchHiddenEntry> =
++        WatchContract.hiddenList(WatchContract.decode(call(s, listOf("WatchControl", "items"), slow = true)))
++    internal suspend fun detail(s: WatchSession, id: UUID): WatchDetail =
++        WatchContract.detail(WatchContract.decode(call(s, listOf("WatchControl", "item", id.toString()), slow = true)), id)
++    internal suspend fun hidden(s: WatchSession): Set<UUID> =
++        WatchContract.hidden(WatchContract.decode(call(s, listOf("WatchControl", "hidden"))), s.userId)
++    internal suspend fun homeIds(s: WatchSession): WatchHomeIds =
++        WatchContract.decode(call(s, listOf("WatchControl", "home-filter")))
++
++    internal suspend fun change(s: WatchSession, id: UUID, scope: WatchScope, hide: Boolean): WatchChangeResult {
++        val body = WatchContract.json.encodeToString(WatchChange.serializer(), WatchChange(id.toString(), scope.wire, hide))
++        val response: WatchChangeResult = WatchContract.decode(call(s, listOf("WatchControl", "change"), body))
++        if (response.scope != scope.wire || (scope == WatchScope.GLOBAL && watchGuid(response.id) != id)) throw WatchApiException()
++        watchGuid(response.id) // home scopes can resolve an episode to its series on the server
++        return response
++    }
++
++    internal suspend fun options(s: WatchSession, participants: List<String>): FinderOptions {
++        val ids = WatchContract.select(FinderSelect(true, participants, FinderFilters()), s).participants
++        val body = WatchContract.json.encodeToString(FinderOptionsInput.serializer(), FinderOptionsInput(true, ids))
++        val result: FinderOptions = WatchContract.decode(call(s, listOf("MovieNight", "options"), body, slow = true))
++        return result.copy(genres = result.genres.filter { it.isNotBlank() && it.length <= 100 }.distinct().take(250))
++    }
++    internal suspend fun select(s: WatchSession, input: FinderSelect): FinderResult {
++        val checked = WatchContract.select(input, s)
++        val body = WatchContract.json.encodeToString(FinderSelect.serializer(), checked)
++        return WatchContract.result(WatchContract.decode(call(s, listOf("MovieNight", "select"), body, slow = true)), checked)
++    }
++    internal suspend fun references(s: WatchSession, participant: String, query: String): List<WatchMedia> {
++        if (query.trim().length !in 2..120) throw WatchApiException()
++        val body = WatchContract.json.encodeToString(FinderReferenceInput.serializer(), FinderReferenceInput(watchId(participant), query.trim()))
++        val result: List<WatchMedia> = WatchContract.decode(call(s, listOf("MovieNight", "references"), body, slow = true))
++        if (result.size > 20 || result.any { it.checked().type !in listOf("Movie", "Series") }) throw WatchApiException()
++        return result
++    }
++    internal suspend fun themes(s: WatchSession, participants: List<String>, query: String): List<FinderTheme> {
++        if (query.length > 120) throw WatchApiException()
++        val ids = WatchContract.select(FinderSelect(true, participants, FinderFilters()), s).participants
++        val body = WatchContract.json.encodeToString(FinderThemeInput.serializer(), FinderThemeInput(ids, query.trim()))
++        val result: FinderThemeResult = WatchContract.decode(call(s, listOf("MovieNight", "themes"), body, slow = true))
++        if (result.themes.size > 80 || result.themes.any { it.id <= 0 || it.count < 0 || it.name.isBlank() || it.name.length > 256 }) throw WatchApiException()
++        return result.themes.distinctBy { it.id }
++    }
++}
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchPages.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchPages.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..ea77757ebc30fe3788157e0147258bcfb7ee2017
+--- /dev/null
++++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchPages.kt
+@@ -0,0 +1,515 @@
++package com.github.damontecres.wholphin.dragon
++
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.PaddingValues
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.LazyRow
++import androidx.compose.foundation.lazy.items
++import androidx.compose.foundation.lazy.itemsIndexed
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.collectAsState
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.focus.FocusRequester
++import androidx.compose.ui.focus.focusRequester
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.unit.dp
++import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
++import androidx.tv.material3.Button
++import androidx.tv.material3.MaterialTheme
++import androidx.tv.material3.Text
++import com.github.damontecres.wholphin.R
++import com.github.damontecres.wholphin.data.model.BaseItem
++import com.github.damontecres.wholphin.data.model.HomeRowViewOptions
++import com.github.damontecres.wholphin.ui.AspectRatio
++import com.github.damontecres.wholphin.ui.components.BasicDialog
++import com.github.damontecres.wholphin.ui.components.EditTextBox
++import com.github.damontecres.wholphin.ui.components.ViewOptionImageType
++import com.github.damontecres.wholphin.ui.main.HomePageCardContent
++import com.github.damontecres.wholphin.ui.nav.Destination
++import com.github.damontecres.wholphin.ui.tryRequestFocus
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.launch
++import org.jellyfin.sdk.model.api.BaseItemDto
++import java.time.OffsetDateTime
++import java.time.format.DateTimeFormatter
++import java.time.format.FormatStyle
++import java.util.UUID
++
++private fun watchError(ex: Exception): Int = when ((ex as? WatchApiException)?.status) {
++    401 -> R.string.dragon_session_expired
++    403 -> R.string.dragon_watch_denied
++    404 -> R.string.dragon_watch_unavailable
++    429 -> R.string.dragon_watch_busy_server
++    else -> R.string.dragon_watch_error
++}
++
++private fun selectedLabel(text: String, selected: Boolean) = if (selected) "✓  $text" else text
++
++@Composable
++private fun WatchHeading(text: String) {
++    Text(text, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
++}
++
++@Composable
++private fun WatchNote(text: String) {
++    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
++}
++
++private enum class FinderMode(val label: Int) {
++    SOLO(R.string.dragon_finder_random), GROUP(R.string.dragon_finder_group),
++    AFFINITY(R.string.dragon_finder_affinity), THEMES(R.string.dragon_finder_themes)
++}
++
++/** The server handles candidate visibility, playback history, Watch Control exclusions and
++ * the recommendation engine. This screen only sends the user's explicit selections. */
++@Composable
++fun DragonWatchFinderPage(
++    modifier: Modifier = Modifier,
++    viewModel: DragonWatchViewModel = hiltViewModel(),
++) {
++    val active by viewModel.active.collectAsState()
++    val owner = remember(active) { WatchSession.from(active) } ?: return
++    val scope = rememberCoroutineScope()
++    val context = LocalContext.current
++    val firstFocus = remember(owner) { FocusRequester() }
++    var status by remember(owner) { mutableStateOf<FinderStatus?>(null) }
++    var busy by remember(owner) { mutableStateOf(true) }
++    var error by remember(owner) { mutableStateOf<Int?>(null) }
++    var retry by remember(owner) { mutableStateOf(0) }
++    var mode by remember(owner) { mutableStateOf(FinderMode.SOLO) }
++    var types by remember(owner) { mutableStateOf(setOf("Movie", "Series")) }
++    var unseen by remember(owner) { mutableStateOf(true) }
++    var people by remember(owner) { mutableStateOf(setOf(owner.userId.toString())) }
++    var genres by remember(owner) { mutableStateOf(emptySet<String>()) }
++    var genreOptions by remember(owner) { mutableStateOf<List<String>?>(null) }
++    var chosenRefs by remember(owner) { mutableStateOf(emptyMap<String, WatchMedia>()) }
++    var refPerson by remember(owner) { mutableStateOf<FinderParticipant?>(null) }
++    var query by remember(owner) { mutableStateOf("") }
++    var refHits by remember(owner) { mutableStateOf<List<WatchMedia>?>(null) }
++    var themeQuery by remember(owner) { mutableStateOf("") }
++    var themes by remember(owner) { mutableStateOf(emptyMap<Int, FinderTheme>()) }
++    var themeHits by remember(owner) { mutableStateOf<List<FinderTheme>?>(null) }
++    var result by remember(owner) { mutableStateOf<FinderResult?>(null) }
++    var recent by remember(owner) { mutableStateOf(emptyList<String>()) }
++    val group = mode != FinderMode.SOLO
++
++    fun invalidate() { result = null; recent = emptyList() }
++    fun <T> run(block: suspend DragonWatchApi.(WatchSession) -> T, done: (T) -> Unit) {
++        if (busy || viewModel.service.session() != owner) return
++        busy = true; error = null
++        scope.launch {
++            try { done(viewModel.service.checked(owner, block)) }
++            catch (e: CancellationException) { throw e }
++            catch (e: Exception) { error = watchError(e) }
++            finally { busy = false }
++        }
++    }
++
++    LaunchedEffect(owner, retry) {
++        busy = true; error = null
++        try {
++            val value = viewModel.service.checked(owner) { finderStatus(it) }
++            status = value
++            mode = if (value.solo) FinderMode.SOLO else FinderMode.GROUP
++            types = value.preferences.types.filter { it in listOf("Movie", "Series") }.toSet()
++                .ifEmpty { setOf("Movie", "Series") }
++            unseen = value.preferences.onlyUnseen
++        } catch (e: CancellationException) { throw e }
++        catch (e: Exception) { error = watchError(e) }
++        finally { busy = false }
++    }
++    val config = status
++    LaunchedEffect(config) { if (config != null) firstFocus.tryRequestFocus() }
++
++    fun select() {
++        val selected = if (group) people.toList() else listOf(owner.userId.toString())
++        val request = FinderSelect(group, selected,
++            FinderFilters(types = types.toList(), genres = if (group) genres.toList() else emptyList(),
++                onlyUnseen = if (group) true else unseen),
++            recent = recent,
++            references = if (mode == FinderMode.AFFINITY) chosenRefs.mapValues { it.value.id } else null,
++            themes = if (group) themes.keys.toList() else emptyList())
++        run({ s -> this.select(s, request) }) { reply -> result = reply; recent = reply.recent }
++    }
++
++    LazyColumn(
++        modifier = modifier.fillMaxSize(),
++        contentPadding = PaddingValues(start = 16.dp, end = 20.dp, top = 36.dp, bottom = 28.dp),
++        verticalArrangement = Arrangement.spacedBy(12.dp),
++    ) {
++        item { WatchHeading(stringResource(R.string.dragon_finder)) }
++        if (config == null) {
++            item {
++                if (busy) WatchNote(stringResource(R.string.dragon_watch_loading))
++                else Button(onClick = { retry++ }) { Text(stringResource(R.string.dragon_retry)) }
++            }
++        } else if (!config.solo && !config.group) {
++            item { WatchNote(stringResource(R.string.dragon_watch_unavailable)) }
++        } else {
++            item {
++                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                    val modes = FinderMode.entries.filter { if (it == FinderMode.SOLO) config.solo else config.group }
++                    modes.forEachIndexed { index, choice ->
++                        Button(
++                            modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
++                            enabled = !busy,
++                            onClick = {
++                                if (mode != choice) {
++                                    mode = choice; refPerson = null; refHits = null
++                                    themeHits = null; themes = emptyMap(); genres = emptySet(); genreOptions = null; invalidate()
++                                }
++                            },
++                        ) { Text(selectedLabel(stringResource(choice.label), mode == choice)) }
++                    }
++                }
++            }
++            item {
++                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                    listOf("Movie" to R.string.dragon_finder_movies, "Series" to R.string.dragon_finder_series).forEach { (type, label) ->
++                        Button(enabled = !busy, onClick = {
++                            if (type !in types) types = types + type
++                            else if (types.size > 1) types = types - type
++                            invalidate()
++                        }) { Text(selectedLabel(stringResource(label), type in types)) }
++                    }
++                    if (!group) {
++                        Button(enabled = !busy, onClick = { unseen = !unseen; invalidate() }) {
++                            Text(stringResource(if (unseen) R.string.dragon_finder_unseen else R.string.dragon_finder_all))
++                        }
++                    }
++                }
++            }
++            if (group) {
++                item { Text(stringResource(R.string.dragon_finder_people, people.size, config.maxParticipants), style = MaterialTheme.typography.titleMedium) }
++                item {
++                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                        items(config.participants, key = { it.id }) { person ->
++                            val id = person.uuid.toString()
++                            Button(enabled = !busy && id != owner.userId.toString(),
++                                onClick = {
++                                    if (id in people) {
++                                        people = people - id; chosenRefs = chosenRefs - id
++                                    } else if (people.size < config.maxParticipants) people = people + id
++                                    refPerson = null; refHits = null; themes = emptyMap(); themeHits = null
++                                    genreOptions = null; genres = emptySet(); invalidate()
++                                }) { Text(selectedLabel(person.name, id in people)) }
++                        }
++                    }
++                }
++                if (mode == FinderMode.GROUP) {
++                    item {
++                        Button(enabled = !busy, onClick = {
++                            run({ s -> this.options(s, people.toList()) }) { genreOptions = it.genres }
++                        }) { Text(stringResource(R.string.dragon_finder_genres, genres.size)) }
++                    }
++                    genreOptions?.let { choices ->
++                        item {
++                            if (choices.isEmpty()) WatchNote(stringResource(R.string.dragon_watch_empty))
++                            else LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                                items(choices, key = { it }) { genre ->
++                                    Button(enabled = !busy, onClick = {
++                                        genres = if (genre in genres) genres - genre else if (genres.size < 50) genres + genre else genres
++                                        invalidate()
++                                    }) { Text(selectedLabel(genre, genre in genres)) }
++                                }
++                            }
++                        }
++                    }
++                }
++                if (mode == FinderMode.AFFINITY) {
++                    item { Text(stringResource(R.string.dragon_finder_one_reference), style = MaterialTheme.typography.titleMedium) }
++                    items(config.participants.filter { it.uuid.toString() in people }, key = { "reference-${it.id}" }) { person ->
++                        val id = person.uuid.toString()
++                        Button(enabled = !busy, onClick = {
++                            refPerson = person; query = ""; refHits = null
++                        }) { Text("${person.name} : ${chosenRefs[id]?.name ?: stringResource(R.string.dragon_finder_choose_reference)}") }
++                    }
++                    refPerson?.let { person ->
++                        item {
++                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
++                                EditTextBox(value = query, onValueChange = { query = it.take(120) },
++                                    modifier = Modifier.weight(1f), enabled = !busy,
++                                    placeholder = { Text(stringResource(R.string.dragon_finder_title_search)) })
++                                Button(enabled = !busy && query.trim().length >= 2, onClick = {
++                                    run({ s -> this.references(s, person.id, query) }) { refHits = it }
++                                }) { Text(stringResource(R.string.search)) }
++                                Button(enabled = !busy, onClick = { refPerson = null; refHits = null }) { Text(stringResource(R.string.cancel)) }
++                            }
++                        }
++                        refHits?.let { hits ->
++                            if (hits.isEmpty()) item { WatchNote(stringResource(R.string.dragon_watch_empty)) }
++                            items(hits, key = { "hit-${it.id}" }) { media ->
++                                Button(enabled = !busy && media.metadata != "missing", onClick = {
++                                    chosenRefs = chosenRefs + (person.uuid.toString() to media)
++                                    refPerson = null; refHits = null; invalidate()
++                                }) { Text("${media.name.orEmpty()}${media.year?.let { " ($it)" } ?: ""}" +
++                                    (when (media.metadata) {
++                                        "missing" -> " · " + stringResource(R.string.dragon_finder_metadata_missing)
++                                        "pending" -> " · " + stringResource(R.string.dragon_finder_metadata_pending)
++                                        else -> ""
++                                    })) }
++                            }
++                        }
++                    }
++                }
++                if (mode == FinderMode.THEMES) {
++                    item {
++                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
++                            EditTextBox(value = themeQuery, onValueChange = { themeQuery = it.take(120) },
++                                modifier = Modifier.weight(1f), enabled = !busy,
++                                placeholder = { Text(stringResource(R.string.dragon_finder_theme_search)) })
++                            Button(enabled = !busy, onClick = {
++                                run({ s -> this.themes(s, people.toList(), themeQuery) }) { themeHits = it }
++                            }) { Text(stringResource(R.string.search)) }
++                        }
++                    }
++                    if (themes.isNotEmpty()) item { WatchNote(themes.values.joinToString(" · ") { it.name }) }
++                    themeHits?.let { hits ->
++                        if (hits.isEmpty()) item { WatchNote(stringResource(R.string.dragon_finder_empty_themes)) }
++                        else item {
++                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                                items(hits, key = { it.id }) { theme ->
++                                    Button(enabled = !busy, onClick = {
++                                        themes = if (theme.id in themes) themes - theme.id
++                                            else if (themes.size < 30) themes + (theme.id to theme) else themes
++                                        invalidate()
++                                    }) { Text(selectedLabel("${theme.name} (${theme.count})", theme.id in themes)) }
++                                }
++                            }
++                        }
++                    }
++                }
++            }
++            item {
++                val complete = (mode != FinderMode.AFFINITY || chosenRefs.keys == people) &&
++                    (mode != FinderMode.THEMES || themes.isNotEmpty())
++                Button(enabled = !busy && complete, onClick = ::select) {
++                    Text(stringResource(if (mode == FinderMode.SOLO) R.string.dragon_finder_draw else R.string.dragon_finder_suggest))
++                }
++            }
++            if (busy) item { WatchNote(stringResource(R.string.dragon_watch_loading)) }
++            result?.let { reply ->
++                item {
++                    Text(stringResource(R.string.dragon_finder_results, reply.results.size),
++                        style = MaterialTheme.typography.titleLarge)
++                }
++                if (reply.results.isEmpty()) item { WatchNote(stringResource(R.string.dragon_watch_empty)) }
++                else item {
++                    LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(8.dp)) {
++                        itemsIndexed(reply.results, key = { _, media -> media.id }) { index, media ->
++                            val kind = media.destinationKind() ?: return@itemsIndexed
++                            val item = remember(owner, media) {
++                                BaseItem(BaseItemDto(id = media.uuid, name = media.name, type = kind,
++                                    productionYear = media.year))
++                            }
++                            HomePageCardContent(index, item,
++                                onClick = {
++                                    if (viewModel.service.session() == owner) {
++                                        viewModel.navigationManager.navigateTo(item.destination())
++                                    }
++                                },
++                                onLongClick = {},
++                                viewOptions = HomeRowViewOptions(
++                                    heightDp = 156, aspectRatio = AspectRatio.TALL,
++                                    imageType = ViewOptionImageType.PRIMARY, showTitles = true),
++                                modifier = Modifier)
++                        }
++                    }
++                }
++            }
++        }
++        error?.let { res -> item { Text(context.getString(res), color = MaterialTheme.colorScheme.error) } }
++    }
++}
++
++private data class PendingWatchChange(val id: UUID, val scope: WatchScope, val hide: Boolean)
++
++private fun scopeLabel(scope: WatchScope, hide: Boolean): Int = when (scope) {
++    WatchScope.GLOBAL -> if (hide) R.string.dragon_control_hide else R.string.dragon_control_restore
++    WatchScope.RESUME -> if (hide) R.string.dragon_control_remove_resume else R.string.dragon_control_restore_resume
++    WatchScope.NEXT_UP -> if (hide) R.string.dragon_control_remove_next else R.string.dragon_control_restore_next
++}
++
++private fun minutes(ticks: Long): Long = ticks.coerceAtLeast(0) / 600_000_000L
++
++@Composable
++fun DragonWatchControlPage(
++    itemId: UUID? = null,
++    canResume: Boolean = false,
++    canNextUp: Boolean = false,
++    modifier: Modifier = Modifier,
++    viewModel: DragonWatchViewModel = hiltViewModel(),
++) {
++    val active by viewModel.active.collectAsState()
++    val owner = remember(active) { WatchSession.from(active) } ?: return
++    val context = LocalContext.current
++    val scope = rememberCoroutineScope()
++    var status by remember(owner, itemId) { mutableStateOf<WatchControlStatus?>(null) }
++    var entries by remember(owner, itemId) { mutableStateOf<List<WatchHiddenEntry>?>(null) }
++    var detail by remember(owner, itemId) { mutableStateOf<WatchDetail?>(null) }
++    var busy by remember(owner, itemId) { mutableStateOf(true) }
++    var error by remember(owner, itemId) { mutableStateOf<Int?>(null) }
++    var pending by remember(owner, itemId) { mutableStateOf<PendingWatchChange?>(null) }
++    var retry by remember(owner, itemId) { mutableStateOf(0) }
++    var query by remember(owner, itemId) { mutableStateOf("") }
++
++    suspend fun refresh() {
++        status = viewModel.service.checked(owner) { controlStatus(it) }
++        if (itemId == null) entries = viewModel.service.checked(owner) { hiddenList(it) }
++        else detail = viewModel.service.checked(owner) { this.detail(it, itemId) }
++    }
++
++    LaunchedEffect(owner, itemId, retry) {
++        error = null; busy = true
++        try { refresh() }
++        catch (e: CancellationException) { throw e }
++        catch (e: Exception) { error = watchError(e) }
++        finally { busy = false }
++    }
++
++    fun confirm() {
++        val change = pending ?: return
++        if (busy || viewModel.service.session() != owner) return
++        busy = true; error = null
++        scope.launch {
++            try {
++                viewModel.service.checked(owner) { this.change(it, change.id, change.scope, change.hide) }
++                pending = null
++                if (itemId != null && change.hide) {
++                    // Return to a freshly loaded home instead of keeping a stale hidden card.
++                    viewModel.navigationManager.reloadHome()
++                } else refresh()
++            } catch (e: CancellationException) { throw e }
++            catch (e: Exception) { error = watchError(e) }
++            finally { busy = false }
++        }
++    }
++
++    val config = status
++    val data = detail
++    val focus = remember(owner, itemId) { FocusRequester() }
++    LaunchedEffect(config, data, entries) {
++        if (config != null && (data != null || entries != null)) focus.tryRequestFocus()
++    }
++    LazyColumn(
++        modifier = modifier.fillMaxSize(),
++        contentPadding = PaddingValues(start = 16.dp, end = 20.dp, top = 36.dp, bottom = 28.dp),
++        verticalArrangement = Arrangement.spacedBy(12.dp),
++    ) {
++        item { WatchHeading(stringResource(if (itemId == null) R.string.dragon_control_hidden else R.string.dragon_control)) }
++        if (busy) item { WatchNote(stringResource(R.string.dragon_watch_loading)) }
++        error?.let { res ->
++            item {
++                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
++                    Text(context.getString(res), color = MaterialTheme.colorScheme.error)
++                    Button(enabled = !busy, onClick = { retry++ }) { Text(stringResource(R.string.dragon_retry)) }
++                }
++            }
++        }
++        if (config != null && itemId == null) {
++            val list = entries
++            if (list != null) {
++                item {
++                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
++                        EditTextBox(query, { query = it.take(150) }, Modifier.weight(1f),
++                            enabled = !busy, placeholder = { Text(stringResource(R.string.search)) })
++                        Button(modifier = Modifier.focusRequester(focus), enabled = !busy, onClick = { retry++ }) {
++                            Text(stringResource(R.string.dragon_control_refresh))
++                        }
++                    }
++                }
++                val matching = list.filter { query.isBlank() || it.media?.name?.contains(query, ignoreCase = true) == true }
++                item { WatchNote(stringResource(R.string.dragon_control_count, matching.size)) }
++                if (matching.isEmpty()) item { WatchNote(stringResource(R.string.dragon_watch_empty)) }
++                items(matching, key = { it.id.toString() }) { entry ->
++                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
++                        modifier = Modifier.fillMaxWidth()) {
++                        val name = entry.media?.name ?: stringResource(R.string.dragon_control_inaccessible)
++                        Text(name + (entry.media?.year?.let { " ($it)" } ?: ""), modifier = Modifier.weight(1f))
++                        entry.media?.destinationKind()?.let { kind ->
++                            Button(enabled = !busy && pending == null, onClick = {
++                                if (viewModel.service.session() == owner)
++                                    viewModel.navigationManager.navigateTo(Destination.MediaItem(entry.id, kind))
++                            }) { Text(stringResource(R.string.dragon_control_open)) }
++                        }
++                        Button(enabled = !busy && pending == null, onClick = {
++                            pending = PendingWatchChange(entry.id, WatchScope.GLOBAL, false)
++                        }) { Text(stringResource(R.string.dragon_control_restore)) }
++                    }
++                }
++            }
++        }
++        if (config != null && itemId != null && data != null) {
++            item { Text(data.media.name ?: stringResource(R.string.dragon_control_inaccessible),
++                style = MaterialTheme.typography.titleLarge) }
++            if (config.progressEnabled) {
++                item {
++                    val runtime = data.media.runTimeTicks ?: 0L
++                    val position = data.media.positionTicks
++                    val percent = if (data.media.played) 100 else if (runtime > 0) (100.0 * position / runtime).toInt().coerceIn(0, 100) else 0
++                    if (runtime > 0) WatchNote(stringResource(R.string.dragon_control_progress, percent,
++                        minutes(if (data.media.played) runtime else position.coerceIn(0, runtime)), minutes(runtime)))
++                    WatchNote(stringResource(R.string.dragon_control_play_count, data.media.playCount.coerceAtLeast(0)))
++                    val lastPlayed = data.media.lastPlayed?.let {
++                        runCatching { OffsetDateTime.parse(it).toLocalDateTime().format(
++                            DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)) }.getOrNull()
++                    }
++                    lastPlayed?.let { WatchNote(stringResource(R.string.dragon_control_last_played, it)) }
++                }
++            }
++            if (config.seriesProgressEnabled && data.totalEpisodes != null && data.watchedEpisodes != null) {
++                item { WatchNote(stringResource(R.string.dragon_control_episodes, data.watchedEpisodes, data.totalEpisodes,
++                    (data.totalEpisodes - data.watchedEpisodes).coerceAtLeast(0))) }
++            }
++            val actions = buildList {
++                if (data.global || (config.hideEnabled && !data.inheritedGlobal)) add(WatchScope.GLOBAL to !data.global)
++                if (data.resume || (config.resumeEnabled && canResume)) add(WatchScope.RESUME to !data.resume)
++                if (data.nextUp || (config.nextUpEnabled && canNextUp)) add(WatchScope.NEXT_UP to !data.nextUp)
++            }
++            if (data.inheritedGlobal) {
++                item { WatchNote(stringResource(R.string.dragon_control_inherited)) }
++            }
++            itemsIndexed(actions) { index, (watchScope, hide) ->
++                Button(modifier = if (index == 0) Modifier.focusRequester(focus) else Modifier,
++                    enabled = !busy && pending == null,
++                    onClick = { pending = PendingWatchChange(itemId, watchScope, hide) }) {
++                    Text(stringResource(scopeLabel(watchScope, hide)))
++                }
++            }
++            if (actions.isEmpty()) item { WatchNote(stringResource(R.string.dragon_watch_unavailable)) }
++        }
++    }
++    pending?.let { change ->
++        val cancelFocus = remember(change) { FocusRequester() }
++        BasicDialog(onDismissRequest = { if (!busy) pending = null }) {
++            Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
++                Text(stringResource(scopeLabel(change.scope, change.hide)), style = MaterialTheme.typography.titleLarge)
++                WatchNote(stringResource(R.string.dragon_control_confirm_note))
++                if (busy) WatchNote(stringResource(R.string.dragon_watch_loading))
++                error?.let { Text(context.getString(it), color = MaterialTheme.colorScheme.error) }
++                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
++                    Button(modifier = Modifier.focusRequester(cancelFocus), enabled = !busy, onClick = { pending = null }) {
++                        Text(stringResource(R.string.cancel))
++                    }
++                    Button(enabled = !busy, onClick = ::confirm) { Text(stringResource(R.string.dragon_control_confirm)) }
++                }
++            }
++            LaunchedEffect(change) { cancelFocus.tryRequestFocus() }
++        }
++    }
++
++}
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchService.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchService.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..cd03d16a7915bef1591616c03ddd6367618f8e20
+--- /dev/null
++++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchService.kt
+@@ -0,0 +1,153 @@
++package com.github.damontecres.wholphin.dragon
++
++import com.github.damontecres.wholphin.data.ServerRepository
++import com.github.damontecres.wholphin.data.model.BaseItem
++import com.github.damontecres.wholphin.data.model.HomeRowConfig
++import com.github.damontecres.wholphin.services.NavigationManager
++import com.github.damontecres.wholphin.services.hilt.DefaultCoroutineScope
++import androidx.lifecycle.ViewModel
++import dagger.hilt.android.lifecycle.HiltViewModel
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.async
++import kotlinx.coroutines.coroutineScope
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.asStateFlow
++import kotlinx.coroutines.flow.collectLatest
++import kotlinx.coroutines.flow.distinctUntilChanged
++import kotlinx.coroutines.flow.first
++import kotlinx.coroutines.flow.map
++import kotlinx.coroutines.flow.update
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withTimeoutOrNull
++import org.jellyfin.sdk.model.api.BaseItemKind
++import java.util.UUID
++import javax.inject.Inject
++import javax.inject.Singleton
++import kotlin.time.Duration
++
++internal data class WatchAvailability(
++    val owner: WatchSession? = null,
++    val complete: Boolean = false,
++    val control: WatchControlStatus? = null,
++    val finder: FinderStatus? = null,
++) {
++    fun forSession(s: WatchSession?): WatchAvailability =
++        if (s != null && s == owner) this else WatchAvailability(owner = s)
++}
++
++internal fun BaseItemKind.supportsDragonWatchControl() =
++    this in listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES, BaseItemKind.SEASON, BaseItemKind.EPISODE)
++
++internal fun WatchMedia.destinationKind(): BaseItemKind? = when (type) {
++    "Movie" -> BaseItemKind.MOVIE
++    "Series" -> BaseItemKind.SERIES
++    "Season" -> BaseItemKind.SEASON
++    "Episode" -> BaseItemKind.EPISODE
++    else -> null
++}
++
++/** Complement the server's own filter for custom HSS rows, without treating studio groups as media. */
++internal fun watchFilteredHomeItem(item: BaseItem?, row: HomeRowConfig?, filter: WatchHomeFilter): Boolean {
++    if (item == null || !item.type.supportsDragonWatchControl()) return false
++    val id = item.id
++    val series = item.data.seriesId
++    fun listed(values: Set<UUID>) = id in values || (series != null && series in values)
++    if (listed(filter.hidden)) return true
++    return when (row) {
++        is HomeRowConfig.ContinueWatching -> listed(filter.resume)
++        is HomeRowConfig.NextUp -> listed(filter.nextUp)
++        // Combined HSS rows have no per-item row provenance. A resumable item belongs
++        // to Continue Watching; otherwise it belongs to Next Up.
++        is HomeRowConfig.ContinueWatchingCombined ->
++            if (item.playbackPosition > Duration.ZERO) listed(filter.resume) else listed(filter.nextUp)
++        else -> false
++    }
++}
++
++@Singleton
++class DragonWatchService @Inject constructor(
++    private val repository: ServerRepository,
++    private val api: DragonWatchApi,
++    @DefaultCoroutineScope scope: CoroutineScope,
++) {
++    private val _availability = MutableStateFlow(WatchAvailability())
++    internal val availability = _availability.asStateFlow()
++    internal val active = repository.current
++    internal fun session(): WatchSession? = WatchSession.from(repository.current.value)
++
++    init {
++        // Exactly two optional requests per authenticated session, never on the profile
++        // picker. They run independently of the library and home loading.
++        scope.launch {
++            repository.current.map { WatchSession.from(it) }.distinctUntilChanged().collectLatest { owner ->
++                _availability.value = WatchAvailability(owner = owner)
++                if (owner == null) return@collectLatest
++                coroutineScope {
++                    launch {
++                        val control = optional { api.controlStatus(owner) }
++                        _availability.update { old ->
++                            if (old.owner == owner && session() == owner) old.copy(complete = true, control = control)
++                            else old
++                        }
++                    }
++                    launch {
++                        val finder = optional { api.finderStatus(owner) }
++                        _availability.update { old ->
++                            if (old.owner == owner && session() == owner) old.copy(finder = finder)
++                            else old
++                        }
++                    }
++                }
++            }
++        }
++    }
++
++    private suspend fun <T> optional(block: suspend () -> T): T? =
++        try { block() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
++
++    /** Validate both ends of a request, so a response from a previous profile cannot
++     * become visible even if switching occurred while a request was in progress. */
++    internal suspend fun <T> checked(owner: WatchSession, block: suspend DragonWatchApi.(WatchSession) -> T): T {
++        if (session() != owner) throw CancellationException("Profile changed")
++        val response = api.block(owner)
++        if (session() != owner) throw CancellationException("Profile changed")
++        return response
++    }
++
++    internal suspend fun homeFilter(owner: WatchSession): WatchHomeFilter {
++        if (session() != owner) return WatchHomeFilter()
++        // Run parallel to HSS loading, bounded when plugin discovery or a plugin is slow.
++        val capabilities = withTimeoutOrNull(1_500) {
++            availability.first { it.owner == owner && it.complete }
++        } ?: return WatchHomeFilter()
++        val control = capabilities.control ?: return WatchHomeFilter()
++        return withTimeoutOrNull(2_500) {
++            coroutineScope {
++                val hidden = async {
++                    if (control.hideEnabled) optional { checked(owner) { hidden(it) } }.orEmpty()
++                    else emptySet<UUID>()
++                }
++                val home = async {
++                    if (control.resumeEnabled || control.nextUpEnabled) optional { checked(owner) { homeIds(it) } }
++                    else null
++                }
++                val ids = home.await()
++                WatchHomeFilter(
++                    hidden.await(),
++                    if (control.resumeEnabled && ids != null) optional { watchIds(ids.resumeIds) }.orEmpty() else emptySet(),
++                    if (control.nextUpEnabled && ids != null) optional { watchIds(ids.nextUpIds) }.orEmpty() else emptySet(),
++                )
++            }
++        } ?: WatchHomeFilter()
++    }
++}
++
++@HiltViewModel
++class DragonWatchViewModel @Inject constructor(
++    internal val service: DragonWatchService,
++    val navigationManager: NavigationManager,
++) : ViewModel() {
++    internal val active = service.active
++    internal val availability = service.availability
++}
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/HomeScreenSectionsApi.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/HomeScreenSectionsApi.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..c3b2f7a6a8cd36b7d61f1f0aafb9193292afa63e
@@ -2194,6 +3197,103 @@ index c128285ddab78c68173d6fe1923304618d4104db..5e309c0485270c3cd9060c6cc9a1dc9f
 +            }.build().also { loader = it }
 +    }
 +}
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/components/ContextMenu.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/components/ContextMenu.kt
+index f87010d929c43181eec2a24d956f5b97e17fb4fe..4f6b99a6522984e53efa8fcb7306b8b987f51482 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/ui/components/ContextMenu.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/ui/components/ContextMenu.kt
+@@ -9,6 +9,8 @@ import androidx.compose.material.icons.filled.Delete
+ import androidx.compose.material.icons.filled.Info
+ import androidx.compose.material.icons.filled.PlayArrow
+ import androidx.compose.material.icons.filled.Refresh
++import androidx.compose.runtime.collectAsState
++import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateOf
+@@ -18,6 +20,10 @@ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.platform.LocalResources
+ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.unit.dp
++import com.github.damontecres.wholphin.dragon.DragonWatchViewModel
++import com.github.damontecres.wholphin.dragon.WatchControlStatus
++import com.github.damontecres.wholphin.dragon.WatchSession
++import com.github.damontecres.wholphin.dragon.supportsDragonWatchControl
+ import com.github.damontecres.wholphin.R
+ import com.github.damontecres.wholphin.data.ChosenStreams
+ import com.github.damontecres.wholphin.data.model.AudioItem
+@@ -195,13 +201,20 @@ fun ContextMenu(
+ ) {
+     val item = contextMenu.item
+     val chosenStreams = contextMenu.chosenStreams
++    val watchViewModel: DragonWatchViewModel = hiltViewModel()
++    val active by watchViewModel.active.collectAsState()
++    val availability by watchViewModel.availability.collectAsState()
++    val owner = WatchSession.from(active)
++    val capabilities = availability.forSession(owner)
++    val watchControl = capabilities.control?.takeIf { item.type.supportsDragonWatchControl() }
++    val watchDetectionPending = owner != null && !capabilities.complete && item.type.supportsDragonWatchControl()
+     val resources = LocalResources.current
+     var chooseVersion by remember { mutableStateOf<DialogParams?>(null) }
+     var showDeleteDialog by remember { mutableStateOf(false) }
+     var showPlayWithDialog by remember { mutableStateOf(false) }
+ 
+     val dialogItems =
+-        remember(resources, item, chosenStreams) {
++        remember(resources, item, chosenStreams, watchControl, watchDetectionPending, contextMenu.canRemoveContinueWatching, contextMenu.canRemoveNextUp) {
+             buildContextMenuItems(
+                 resources = resources,
+                 item = item,
+@@ -216,6 +229,8 @@ fun ContextMenu(
+                             it?.subtitleStc?.isNotEmpty() == true
+                     },
+                 contextMenu = contextMenu,
++                watchControl = watchControl,
++                watchDetectionPending = watchDetectionPending,
+                 actions = actions,
+                 onChooseVersion = {
+                     chooseVersion =
+@@ -337,6 +352,8 @@ private fun buildContextMenuItems(
+     watched: Boolean,
+     favorite: Boolean,
+     canClearChosenStreams: Boolean,
++    watchControl: WatchControlStatus?,
++    watchDetectionPending: Boolean,
+     actions: ContextMenuActions,
+     onChooseVersion: () -> Unit,
+     onChooseTracks: (MediaStreamType) -> Unit,
+@@ -517,7 +534,22 @@ private fun buildContextMenuItems(
+                 },
+             )
+         }
+-        if (contextMenu.canRemoveContinueWatching && !watched && item.playbackPosition > Duration.ZERO) {
++        if (watchControl != null) {
++            add(
++                DialogItem(
++                    text = R.string.dragon_control,
++                    iconStringRes = R.string.fa_eye,
++                    dismissOnClick = true,
++                ) {
++                    actions.navigateTo(Destination.DragonWatchItem(
++                        item.id, contextMenu.canRemoveContinueWatching, contextMenu.canRemoveNextUp,
++                    ))
++                },
++            )
++        }
++        // Never substitute a destructive native removal for Watch Control's non-destructive scope.
++        if (contextMenu.canRemoveContinueWatching && !watchDetectionPending && watchControl?.resumeEnabled != true &&
++            !watched && item.playbackPosition > Duration.ZERO) {
+             add(
+                 DialogItem(
+                     text = R.string.remove_continue_watching,
+@@ -528,7 +560,7 @@ private fun buildContextMenuItems(
+                 },
+             )
+         }
+-        if (contextMenu.canRemoveNextUp && item.type == BaseItemKind.EPISODE && item.data.seriesId != null) {
++        if (contextMenu.canRemoveNextUp && !watchDetectionPending && watchControl?.nextUpEnabled != true && item.type == BaseItemKind.EPISODE && item.data.seriesId != null) {
+             add(
+                 DialogItem(
+                     text = R.string.remove_next_up,
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomePage.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomePage.kt
 index bf24ae0087e58f9e66a5d6ae6a75fdf37b081566..697a8b2821bf8ffbf2a7ddb57b422c4e7338fa8e 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomePage.kt
@@ -2253,14 +3353,18 @@ index bf24ae0087e58f9e66a5d6ae6a75fdf37b081566..697a8b2821bf8ffbf2a7ddb57b422c4e
                  onLongClick = onLongClick,
                  modifier = modifier.height(viewOptions.heightDp.dp),
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomeViewModel.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomeViewModel.kt
-index d02ba9073c7598d55f4a7e95e94217708ec95abc..0fa7620949d0daf1427d5d7bbbeb67a7281aad13 100644
+index d02ba9073c7598d55f4a7e95e94217708ec95abc..18679bfe5aa41c48161741d572fec401a527da2f 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomeViewModel.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomeViewModel.kt
-@@ -3,6 +3,11 @@ package com.github.damontecres.wholphin.ui.main
+@@ -3,6 +3,15 @@ package com.github.damontecres.wholphin.ui.main
  import android.content.Context
  import androidx.lifecycle.ViewModel
  import androidx.lifecycle.viewModelScope
 +import com.github.damontecres.wholphin.dragon.DragonDiagnostics
++import com.github.damontecres.wholphin.dragon.DragonWatchService
++import com.github.damontecres.wholphin.dragon.WatchSession
++import com.github.damontecres.wholphin.dragon.WatchHomeFilter
++import com.github.damontecres.wholphin.dragon.watchFilteredHomeItem
 +import com.github.damontecres.wholphin.dragon.DragonHssHome
 +import com.github.damontecres.wholphin.dragon.HssSession
 +import com.github.damontecres.wholphin.dragon.HssStatus
@@ -2268,7 +3372,7 @@ index d02ba9073c7598d55f4a7e95e94217708ec95abc..0fa7620949d0daf1427d5d7bbbeb67a7
  import com.github.damontecres.wholphin.data.ServerRepository
  import com.github.damontecres.wholphin.data.model.BaseItem
  import com.github.damontecres.wholphin.data.model.HomeRowConfig
-@@ -38,6 +43,9 @@ import kotlinx.coroutines.CancellationException
+@@ -38,6 +47,9 @@ import kotlinx.coroutines.CancellationException
  import kotlinx.coroutines.Job
  import kotlinx.coroutines.async
  import kotlinx.coroutines.awaitAll
@@ -2278,7 +3382,7 @@ index d02ba9073c7598d55f4a7e95e94217708ec95abc..0fa7620949d0daf1427d5d7bbbeb67a7
  import kotlinx.coroutines.flow.MutableStateFlow
  import kotlinx.coroutines.flow.StateFlow
  import kotlinx.coroutines.flow.first
-@@ -51,6 +59,7 @@ import org.jellyfin.sdk.api.client.exception.InvalidStatusException
+@@ -51,6 +63,7 @@ import org.jellyfin.sdk.api.client.exception.InvalidStatusException
  import org.jellyfin.sdk.model.api.BaseItemKind
  import timber.log.Timber
  import java.util.UUID
@@ -2286,11 +3390,12 @@ index d02ba9073c7598d55f4a7e95e94217708ec95abc..0fa7620949d0daf1427d5d7bbbeb67a7
  import javax.inject.Inject
  
  @HiltViewModel
-@@ -70,11 +79,13 @@ class HomeViewModel
+@@ -70,11 +83,14 @@ class HomeViewModel
          private val userPreferencesService: UserPreferencesService,
          private val mediaManagementService: MediaManagementService,
          private val latestNextUpService: LatestNextUpService,
 +        private val dragonHssHome: DragonHssHome,
++        private val dragonWatchService: DragonWatchService,
      ) : ViewModel() {
          private val _state = MutableStateFlow(HomeState.EMPTY)
          val state: StateFlow<HomeState> = _state
@@ -2300,7 +3405,7 @@ index d02ba9073c7598d55f4a7e95e94217708ec95abc..0fa7620949d0daf1427d5d7bbbeb67a7
  
          init {
              datePlayedService.invalidateAll()
-@@ -144,19 +155,45 @@ class HomeViewModel
+@@ -144,19 +160,57 @@ class HomeViewModel
              userDto: ServerUserConfig,
              settings: HomePageResolvedSettings,
          ) {
@@ -2320,15 +3425,27 @@ index d02ba9073c7598d55f4a7e95e94217708ec95abc..0fa7620949d0daf1427d5d7bbbeb67a7
                  val prefs = preferences.appPreferences.homePagePreferences
  
 +                // Use the active Jellyfin profile, not Bonfire's master account.
-+                val hss = dragonHssHome.load(
-+                    HssSession(snapshot.server.url, userDto.id, token),
-+                    Locale.getDefault().toLanguageTag(), prefs.maxItemsPerRow,
-+                )
++                val (hss, filter) = coroutineScope {
++                    val filters = async {
++                        WatchSession.from(snapshot)?.let { dragonWatchService.homeFilter(it) } ?: WatchHomeFilter()
++                    }
++                    val result = dragonHssHome.load(
++                        HssSession(snapshot.server.url, userDto.id, token),
++                        Locale.getDefault().toLanguageTag(), prefs.maxItemsPerRow,
++                    )
++                    if (result.rows.isEmpty()) {
++                        filters.cancel()
++                        result to WatchHomeFilter()
++                    } else result to filters.await()
++                }
 +                currentCoroutineContext().ensureActive()
 +                if (serverRepository.current.value != snapshot) return
 +                DragonDiagnostics.setHomeSource(hss.status)
 +                if (hss.rows.isNotEmpty()) {
-+                    _state.value = HomeState(LoadingState.Success, LoadingState.Success, hss.rows, settings, fromHss = true)
++                    val filtered = hss.rows.map { row ->
++                        row.copy(items = row.items.filterNot { watchFilteredHomeItem(it, row.rowType, filter) })
++                    }.filter { it.items.isNotEmpty() }
++                    _state.value = HomeState(LoadingState.Success, LoadingState.Success, filtered, settings, fromHss = true)
 +                    DragonDiagnostics.finish(DragonDiagnostics.Stage.HOME, diagStart)
 +                    return
 +                }
@@ -2347,7 +3464,7 @@ index d02ba9073c7598d55f4a7e95e94217708ec95abc..0fa7620949d0daf1427d5d7bbbeb67a7
                  Timber.v(
                      "refresh=%s, state.loadingState=%s, %s rows",
                      refresh,
-@@ -168,6 +205,7 @@ class HomeViewModel
+@@ -168,6 +222,7 @@ class HomeViewModel
                          loadingState = if (refresh) LoadingState.Success else LoadingState.Loading,
                          refreshState = LoadingState.Loading,
                          settings = settings,
@@ -2355,7 +3472,7 @@ index d02ba9073c7598d55f4a7e95e94217708ec95abc..0fa7620949d0daf1427d5d7bbbeb67a7
                          homeRows =
                              if (refresh) {
                                  it.homeRows
-@@ -179,99 +217,109 @@ class HomeViewModel
+@@ -179,99 +234,109 @@ class HomeViewModel
                      )
                  }
  
@@ -2537,7 +3654,7 @@ index d02ba9073c7598d55f4a7e95e94217708ec95abc..0fa7620949d0daf1427d5d7bbbeb67a7
                  Timber.e(ex, "Exception during home page loading")
                  if (state.value.loadingState == LoadingState.Success) {
                      showToast(context, "Error refreshing home: ${ex.localizedMessage}")
-@@ -305,6 +353,7 @@ class HomeViewModel
+@@ -305,6 +370,7 @@ class HomeViewModel
          }
  
          fun updateBackdrop(item: BaseItem) {
@@ -2545,7 +3662,7 @@ index d02ba9073c7598d55f4a7e95e94217708ec95abc..0fa7620949d0daf1427d5d7bbbeb67a7
              viewModelScope.launchIO {
                  backdropService.submit(item)
              }
-@@ -359,6 +408,7 @@ data class HomeState(
+@@ -359,6 +425,7 @@ data class HomeState(
      val refreshState: LoadingState,
      val homeRows: List<HomeRowLoadingState>,
      val settings: HomePageResolvedSettings,
@@ -2574,8 +3691,70 @@ index 0cf426226beef5aae9d93b5f50d7055cb6010dba..7fe6ce6538e79c2ac8d199c685cedbc6
          NavDisplay(
              backStack = navigationManager.backStack,
              onBack = { navigationManager.goBack() },
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/nav/Destination.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/nav/Destination.kt
+index 110cb6379991f3a5e133e000e06d162d8e941732..e322c30fcd07d4fea4d6ff2f86fdc682f826b9c7 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/ui/nav/Destination.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/ui/nav/Destination.kt
+@@ -166,6 +166,19 @@ sealed class Destination(
+     @Serializable
+     data object NowPlaying : Destination(true)
+ 
++    @Serializable
++    data object DragonWatchFinder : Destination(false)
++
++    @Serializable
++    data object DragonWatchControl : Destination(false)
++
++    @Serializable
++    data class DragonWatchItem(
++        val itemId: UUID,
++        val canResume: Boolean = false,
++        val canNextUp: Boolean = false,
++    ) : Destination(true)
++
+     @Serializable
+     data object UpdateApp : Destination(true)
+ 
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/nav/DestinationContent.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/nav/DestinationContent.kt
+index 63789d6ce8a94447eff49b6c52522cf47e529dae..bd2d2c94f7e8e9cae21c149ed2efa9fa52e9a878 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/ui/nav/DestinationContent.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/ui/nav/DestinationContent.kt
+@@ -1,5 +1,7 @@
+ package com.github.damontecres.wholphin.ui.nav
+ 
++import com.github.damontecres.wholphin.dragon.DragonWatchFinderPage
++import com.github.damontecres.wholphin.dragon.DragonWatchControlPage
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.ui.Modifier
+@@ -76,6 +78,25 @@ fun DestinationContent(
+             )
+         }
+ 
++        Destination.DragonWatchFinder -> {
++            LaunchedEffect(Unit) { onClearBackdrop.invoke() }
++            DragonWatchFinderPage(modifier = modifier)
++        }
++
++        Destination.DragonWatchControl -> {
++            LaunchedEffect(Unit) { onClearBackdrop.invoke() }
++            DragonWatchControlPage(modifier = modifier)
++        }
++
++        is Destination.DragonWatchItem -> {
++            DragonWatchControlPage(
++                itemId = destination.itemId,
++                canResume = destination.canResume,
++                canNextUp = destination.canNextUp,
++                modifier = modifier,
++            )
++        }
++
+         is Destination.HomeSettings -> {
+             HomeSettingsPage(preferences, modifier)
+         }
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/nav/NavDrawer.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/nav/NavDrawer.kt
-index 100b6cafb1cc252ceca65dbd4604b78a47aca377..253722d687fc37e7ee26645a9bc99df81a9e12dd 100644
+index 100b6cafb1cc252ceca65dbd4604b78a47aca377..6f0c0006f7b2e40ce1b92c81c46b8382ee29e2db 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/nav/NavDrawer.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/ui/nav/NavDrawer.kt
 @@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateIntOffsetAsState
@@ -2586,7 +3765,15 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..253722d687fc37e7ee26645a9bc99df8
  import androidx.compose.foundation.focusGroup
  import androidx.compose.foundation.interaction.MutableInteractionSource
  import androidx.compose.foundation.interaction.collectIsFocusedAsState
-@@ -36,7 +37,6 @@ import androidx.compose.runtime.ReadOnlyComposable
+@@ -25,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyListState
+ import androidx.compose.foundation.lazy.itemsIndexed
+ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.filled.ArrowDropDown
++import androidx.compose.material.icons.filled.Info
+ import androidx.compose.material.icons.filled.Home
+ import androidx.compose.material.icons.filled.KeyboardArrowLeft
+ import androidx.compose.material.icons.filled.PlayArrow
+@@ -36,7 +38,6 @@ import androidx.compose.runtime.ReadOnlyComposable
  import androidx.compose.runtime.collectAsState
  import androidx.compose.runtime.getValue
  import androidx.compose.runtime.remember
@@ -2594,7 +3781,12 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..253722d687fc37e7ee26645a9bc99df8
  import androidx.compose.ui.Alignment
  import androidx.compose.ui.Modifier
  import androidx.compose.ui.focus.FocusDirection
-@@ -70,10 +70,10 @@ import androidx.tv.material3.Text
+@@ -67,13 +68,15 @@ import androidx.tv.material3.NavigationDrawerItemDefaults
+ import androidx.tv.material3.NavigationDrawerScope
+ import androidx.tv.material3.ProvideTextStyle
+ import androidx.tv.material3.Text
++import com.github.damontecres.wholphin.dragon.DragonWatchViewModel
++import com.github.damontecres.wholphin.dragon.WatchSession
  import com.github.damontecres.wholphin.R
  import com.github.damontecres.wholphin.data.model.JellyfinServer
  import com.github.damontecres.wholphin.data.model.JellyfinUser
@@ -2606,7 +3798,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..253722d687fc37e7ee26645a9bc99df8
  import com.github.damontecres.wholphin.services.NavDrawerService
  import com.github.damontecres.wholphin.services.NavigationManager
  import com.github.damontecres.wholphin.services.SetupDestination
-@@ -85,8 +85,6 @@ import com.github.damontecres.wholphin.ui.ifElse
+@@ -85,8 +88,6 @@ import com.github.damontecres.wholphin.ui.ifElse
  import com.github.damontecres.wholphin.ui.launchDefault
  import com.github.damontecres.wholphin.ui.preferences.PreferenceScreenOption
  import com.github.damontecres.wholphin.ui.setup.UserIconCardImage
@@ -2615,7 +3807,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..253722d687fc37e7ee26645a9bc99df8
  import com.github.damontecres.wholphin.ui.toServerString
  import com.github.damontecres.wholphin.ui.tryRequestFocus
  import dagger.hilt.android.lifecycle.HiltViewModel
-@@ -96,7 +94,6 @@ import kotlinx.coroutines.flow.update
+@@ -96,7 +97,6 @@ import kotlinx.coroutines.flow.update
  import org.jellyfin.sdk.api.client.ApiClient
  import org.jellyfin.sdk.api.client.extensions.imageApi
  import org.jellyfin.sdk.model.api.CollectionType
@@ -2623,7 +3815,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..253722d687fc37e7ee26645a9bc99df8
  import java.util.UUID
  import javax.inject.Inject
  
-@@ -159,45 +156,13 @@ class NavDrawerViewModel
+@@ -159,45 +159,13 @@ class NavDrawerViewModel
          /**
           * Determine which nav drawer item should be highlighted as currently selected
           */
@@ -2676,7 +3868,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..253722d687fc37e7ee26645a9bc99df8
              }
          }
  
-@@ -264,9 +229,36 @@ data class ServerNavDrawerItem(
+@@ -264,9 +232,40 @@ data class ServerNavDrawerItem(
      }
  }
  
@@ -2686,6 +3878,8 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..253722d687fc37e7ee26645a9bc99df8
 +internal const val HOME_INDEX = -1
 +internal const val SEARCH_INDEX = -2
 +internal const val NOW_PLAYING_INDEX = -3
++internal const val WATCH_FINDER_INDEX = -4
++internal const val WATCH_CONTROL_INDEX = -5
 +
 +/** Recalculate active navigation when a user's server libraries are reordered or disappear. */
 +internal fun selectedDrawerIndex(backStack: List<Destination>, drawerItems: NavDrawerItemState): Int {
@@ -2702,6 +3896,8 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..253722d687fc37e7ee26645a9bc99df8
 +            is Destination.Home -> return HOME_INDEX
 +            is Destination.Search -> return SEARCH_INDEX
 +            Destination.NowPlaying -> return NOW_PLAYING_INDEX
++            Destination.DragonWatchFinder -> return WATCH_FINDER_INDEX
++            Destination.DragonWatchControl -> return WATCH_CONTROL_INDEX
 +            else -> {
 +                val index = destinations.indexOf(destination)
 +                if (index >= 0) return index
@@ -2716,7 +3912,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..253722d687fc37e7ee26645a9bc99df8
  
  /**
   * Display the left side navigation drawer with [DestinationContent] on the right
-@@ -287,24 +279,24 @@ fun NavDrawer(
+@@ -287,24 +286,31 @@ fun NavDrawer(
              key = "${server.id}_${user.id}", // Keyed to the server & user to ensure its reset when switching either
          ),
  ) {
@@ -2739,6 +3935,13 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..253722d687fc37e7ee26645a9bc99df8
 -    val serviceState by viewModel.serviceState.collectAsState()
 +    val rawServiceState by viewModel.serviceState.collectAsState()
 +    val serviceState = rawServiceState.forUser(server.id, user.id)
++    val watchViewModel: DragonWatchViewModel = hiltViewModel()
++    val watchActive by watchViewModel.active.collectAsState()
++    val watchAvailability by watchViewModel.availability.collectAsState()
++    val watchOwner = WatchSession.from(watchActive)?.takeIf {
++        it.serverId == server.id && it.userId == user.id && it.token == user.accessToken
++    }
++    val watch = watchAvailability.forSession(watchOwner)
      val state by viewModel.state.collectAsState()
      val moreExpanded = state.moreExpanded
 -    // A negative index is a built-in page, >=0 is a library
@@ -2750,7 +3953,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..253722d687fc37e7ee26645a9bc99df8
      BackHandler(enabled = moreExpanded && drawerState.currentValue == DrawerValue.Open) {
          viewModel.setShowMore(false)
      }
-@@ -333,17 +325,17 @@ fun NavDrawer(
+@@ -333,17 +339,17 @@ fun NavDrawer(
          drawerContent = { drawerValue ->
              val isOpen = drawerValue.isOpen
              val spacedBy = 4.dp
@@ -2773,7 +3976,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..253722d687fc37e7ee26645a9bc99df8
                      ProfileIcon(
                          user = user,
                          imageUrl = userImageUrl,
-@@ -351,190 +343,132 @@ fun NavDrawer(
+@@ -351,190 +357,160 @@ fun NavDrawer(
                          drawerOpen = isOpen,
                          interactionSource = interactionSource,
                          onClick = {
@@ -2980,16 +4183,33 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..253722d687fc37e7ee26645a9bc99df8
                                      selected = selectedIndex == adjustedIndex,
                                      moreExpanded = moreExpanded,
                                      drawerOpen = isOpen,
--                                    onClick = {
--                                        viewModel.onClickDrawerItem(
--                                            adjustedIndex,
--                                            it,
--                                        )
 +                                    onClick = { viewModel.onClickDrawerItem(adjustedIndex, item) },
 +                                    containerColor = if (isOpen) {
 +                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .4f)
 +                                    } else {
 +                                        Color.Unspecified
++                                    },
++                                    modifier = Modifier.ifElse(
++                                        selectedIndex == adjustedIndex,
++                                        Modifier.focusRequester(selectedLibraryRequester),
++                                    ),
++                                )
++                            }
++                        }
++                        if (watch.finder?.let { it.solo || it.group } == true) {
++                            item(key = "dragon-watch-finder") {
++                                IconNavItem(
++                                    text = stringResource(R.string.dragon_finder),
++                                    icon = Icons.Default.PlayArrow,
++                                    selected = selectedIndex == WATCH_FINDER_INDEX,
++                                    drawerOpen = isOpen,
+                                     onClick = {
+-                                        viewModel.onClickDrawerItem(
+-                                            adjustedIndex,
+-                                            it,
+-                                        )
++                                        viewModel.setIndex(WATCH_FINDER_INDEX)
++                                        viewModel.navigationManager.navigateToFromDrawer(Destination.DragonWatchFinder)
                                      },
 -                                    containerColor =
 -                                        if (isOpen) {
@@ -3004,15 +4224,25 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..253722d687fc37e7ee26645a9bc99df8
 -                                                selectedIndex == adjustedIndex,
 -                                                Modifier.focusRequester(focusRequester),
 -                                            ),
-+                                    modifier = Modifier.ifElse(
-+                                        selectedIndex == adjustedIndex,
-+                                        Modifier.focusRequester(selectedLibraryRequester),
-+                                    ),
                                  )
                              }
                          }
 -                        item {
 -                            val interactionSource = remember { MutableInteractionSource() }
++                        if (watch.control != null) {
++                            item(key = "dragon-watch-control") {
++                                IconNavItem(
++                                    text = stringResource(R.string.dragon_control_hidden),
++                                    icon = Icons.Default.Info,
++                                    selected = selectedIndex == WATCH_CONTROL_INDEX,
++                                    drawerOpen = isOpen,
++                                    onClick = {
++                                        viewModel.setIndex(WATCH_CONTROL_INDEX)
++                                        viewModel.navigationManager.navigateToFromDrawer(Destination.DragonWatchControl)
++                                    },
++                                )
++                            }
++                        }
 +                        item(key = "dragon-settings") {
                              IconNavItem(
                                  text = stringResource(R.string.settings),
@@ -3032,7 +4262,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..253722d687fc37e7ee26645a9bc99df8
                              )
                          }
                      }
-@@ -579,6 +513,7 @@ fun NavigationDrawerScope.ProfileIcon(
+@@ -579,6 +555,7 @@ fun NavigationDrawerScope.ProfileIcon(
          modifier = modifier,
          selected = false,
          onClick = onClick,
@@ -3040,7 +4270,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..253722d687fc37e7ee26645a9bc99df8
          leadingContent = {
              UserIconCardImage(
                  id = user.id,
-@@ -590,7 +525,8 @@ fun NavigationDrawerScope.ProfileIcon(
+@@ -590,7 +567,8 @@ fun NavigationDrawerScope.ProfileIcon(
          },
          supportingContent = {
              Text(
@@ -3050,7 +4280,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..253722d687fc37e7ee26645a9bc99df8
                  maxLines = 1,
              )
          },
-@@ -598,7 +534,7 @@ fun NavigationDrawerScope.ProfileIcon(
+@@ -598,7 +576,7 @@ fun NavigationDrawerScope.ProfileIcon(
      ) {
          Text(
              modifier = Modifier.enableMarquee(focused),
@@ -3059,7 +4289,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..253722d687fc37e7ee26645a9bc99df8
              maxLines = 1,
          )
      }
-@@ -618,8 +554,9 @@ fun NavigationDrawerScope.IconNavItem(
+@@ -618,8 +596,9 @@ fun NavigationDrawerScope.IconNavItem(
      val focused by interactionSource.collectIsFocusedAsState()
      NavigationDrawerItem(
          modifier = modifier,
@@ -3070,7 +4300,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..253722d687fc37e7ee26645a9bc99df8
          leadingContent = {
              val color = navItemColor(selected, focused, drawerOpen)
              Icon(
-@@ -693,12 +630,9 @@ fun NavigationDrawerScope.NavItem(
+@@ -693,12 +672,9 @@ fun NavigationDrawerScope.NavItem(
      val focused by interactionSource.collectIsFocusedAsState()
      NavigationDrawerItem(
          modifier = modifier,
@@ -3085,7 +4315,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..253722d687fc37e7ee26645a9bc99df8
          leadingContent = {
              val color = navItemColor(selected, focused, drawerOpen)
              Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-@@ -742,61 +676,29 @@ fun NavigationDrawerScope.NavItem(
+@@ -742,61 +718,29 @@ fun NavigationDrawerScope.NavItem(
      }
  }
  
@@ -4138,10 +5368,10 @@ index d3248935a4e51e4ed74a20ba727f31658a5ef7ca..4e291b0b95845bf8fb364d6342a1e041
      }
 diff --git a/app/src/main/res/values-fr/dragon_strings.xml b/app/src/main/res/values-fr/dragon_strings.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..cecf3a9ae34f6816c5088f21427a76cec114480d
+index 0000000000000000000000000000000000000000..8a8479b8c65196f1ee0106cfe97d3033067c20cb
 --- /dev/null
 +++ b/app/src/main/res/values-fr/dragon_strings.xml
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,91 @@
 +<resources>
 +    <string name="dragon_who_watches">Qui regarde ?</string>
 +    <string name="dragon_other_account">Changer de compte</string>
@@ -4186,6 +5416,52 @@ index 0000000000000000000000000000000000000000..cecf3a9ae34f6816c5088f21427a76ce
 +    <string name="dragon_updated_toast">Dragon Stream a été mis à jour vers la version %s</string>
 +    <string name="dragon_current_profile">Profil actif</string>
 +    <string name="dragon_diag_picker">Chargement complet du sélecteur</string>
++    <string name="dragon_watch_denied">Accès refusé par le serveur.</string>
++    <string name="dragon_watch_unavailable">Cette fonction est indisponible sur ce serveur ou ce profil.</string>
++    <string name="dragon_watch_busy_server">Le serveur est occupé. Réessayez dans quelques instants.</string>
++    <string name="dragon_watch_error">Le plugin ne répond pas correctement. Vérifiez le serveur et sa version.</string>
++    <string name="dragon_watch_loading">Chargement…</string>
++    <string name="dragon_watch_empty">Aucun résultat.</string>
++    <string name="dragon_finder">Watch Finder</string>
++    <string name="dragon_finder_random">Au hasard</string>
++    <string name="dragon_finder_group">Ensemble</string>
++    <string name="dragon_finder_affinity">Affinités</string>
++    <string name="dragon_finder_themes">Thèmes</string>
++    <string name="dragon_finder_movies">Films</string>
++    <string name="dragon_finder_series">Séries</string>
++    <string name="dragon_finder_unseen">Non vus</string>
++    <string name="dragon_finder_all">Tous les titres</string>
++    <string name="dragon_finder_people">Participants : %1$d / %2$d</string>
++    <string name="dragon_finder_genres">Genres (%1$d)</string>
++    <string name="dragon_finder_one_reference">Choisissez un titre de référence par participant</string>
++    <string name="dragon_finder_choose_reference">Choisir un titre</string>
++    <string name="dragon_finder_title_search">Rechercher un film ou une série</string>
++    <string name="dragon_finder_metadata_missing">Métadonnées indisponibles</string>
++    <string name="dragon_finder_metadata_pending">Métadonnées en attente</string>
++    <string name="dragon_finder_theme_search">Rechercher des thèmes</string>
++    <string name="dragon_finder_empty_themes">Aucun thème indexé ne correspond à cette recherche.</string>
++    <string name="dragon_finder_draw">Tirer au sort</string>
++    <string name="dragon_finder_suggest">Trouver des recommandations</string>
++    <string name="dragon_finder_results">Recommandations (%1$d)</string>
++    <string name="dragon_control">Watch Control</string>
++    <string name="dragon_control_hidden">Médias masqués</string>
++    <string name="dragon_control_hide">Masquer le média</string>
++    <string name="dragon_control_restore">Restaurer le média</string>
++    <string name="dragon_control_remove_resume">Retirer de Continuer à regarder</string>
++    <string name="dragon_control_restore_resume">Rétablir dans Continuer à regarder</string>
++    <string name="dragon_control_remove_next">Retirer de À suivre</string>
++    <string name="dragon_control_restore_next">Rétablir dans À suivre</string>
++    <string name="dragon_control_confirm_note">Seul ce profil est concerné. La position et l’historique de lecture sont conservés.</string>
++    <string name="dragon_control_confirm">Confirmer</string>
++    <string name="dragon_control_refresh">Actualiser</string>
++    <string name="dragon_control_count">Médias masqués : %1$d</string>
++    <string name="dragon_control_inaccessible">Média inaccessible</string>
++    <string name="dragon_control_open">Ouvrir</string>
++    <string name="dragon_control_progress">Progression : %1$d%% · %2$d / %3$d min</string>
++    <string name="dragon_control_play_count">Nombre de lectures : %1$d</string>
++    <string name="dragon_control_last_played">Dernière lecture : %1$s</string>
++    <string name="dragon_control_episodes">Épisodes vus : %1$d / %2$d · restants : %3$d</string>
++    <string name="dragon_control_inherited">Masqué par une série ou une saison. Restaurez le parent dans Médias masqués.</string>
 +</resources>
 diff --git a/app/src/main/res/values-fr/strings.xml b/app/src/main/res/values-fr/strings.xml
 index d3e770842454614abf98253d717cd0a0ac94f10d..d145c2348857c1998a6ede7a0b26fbef2a4c9008 100644
@@ -4226,10 +5502,10 @@ index d3e770842454614abf98253d717cd0a0ac94f10d..d145c2348857c1998a6ede7a0b26fbef
      <string name="discover_movies">Parcourir les films</string>
 diff --git a/app/src/main/res/values/dragon_strings.xml b/app/src/main/res/values/dragon_strings.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..4d3fba2e080d9a7a35f6111071396741835b9c08
+index 0000000000000000000000000000000000000000..496dbc21dd8c5299cac685f16c9d1062be54e25f
 --- /dev/null
 +++ b/app/src/main/res/values/dragon_strings.xml
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,91 @@
 +<resources>
 +    <string name="dragon_who_watches">Who is watching?</string>
 +    <string name="dragon_other_account">Use another account</string>
@@ -4274,6 +5550,52 @@ index 0000000000000000000000000000000000000000..4d3fba2e080d9a7a35f6111071396741
 +    <string name="dragon_updated_toast">Dragon Stream updated to %s</string>
 +    <string name="dragon_current_profile">Current profile</string>
 +    <string name="dragon_diag_picker">Complete profile picker load</string>
++    <string name="dragon_watch_denied">Access denied by the server.</string>
++    <string name="dragon_watch_unavailable">This feature is unavailable on this server or profile.</string>
++    <string name="dragon_watch_busy_server">The server is busy. Try again shortly.</string>
++    <string name="dragon_watch_error">The plugin did not respond correctly. Check the server and plugin version.</string>
++    <string name="dragon_watch_loading">Loading…</string>
++    <string name="dragon_watch_empty">No results.</string>
++    <string name="dragon_finder">Watch Finder</string>
++    <string name="dragon_finder_random">Random</string>
++    <string name="dragon_finder_group">Group</string>
++    <string name="dragon_finder_affinity">Affinities</string>
++    <string name="dragon_finder_themes">Themes</string>
++    <string name="dragon_finder_movies">Movies</string>
++    <string name="dragon_finder_series">Series</string>
++    <string name="dragon_finder_unseen">Unwatched</string>
++    <string name="dragon_finder_all">All titles</string>
++    <string name="dragon_finder_people">Participants: %1$d / %2$d</string>
++    <string name="dragon_finder_genres">Genres (%1$d)</string>
++    <string name="dragon_finder_one_reference">Choose one reference title per participant</string>
++    <string name="dragon_finder_choose_reference">Choose a title</string>
++    <string name="dragon_finder_title_search">Search for a film or series</string>
++    <string name="dragon_finder_metadata_missing">Metadata unavailable</string>
++    <string name="dragon_finder_metadata_pending">Metadata pending</string>
++    <string name="dragon_finder_theme_search">Search themes</string>
++    <string name="dragon_finder_empty_themes">No indexed themes match this search.</string>
++    <string name="dragon_finder_draw">Pick a title</string>
++    <string name="dragon_finder_suggest">Find recommendations</string>
++    <string name="dragon_finder_results">Recommendations (%1$d)</string>
++    <string name="dragon_control">Watch Control</string>
++    <string name="dragon_control_hidden">Hidden media</string>
++    <string name="dragon_control_hide">Hide media</string>
++    <string name="dragon_control_restore">Restore media</string>
++    <string name="dragon_control_remove_resume">Remove from Continue Watching</string>
++    <string name="dragon_control_restore_resume">Restore to Continue Watching</string>
++    <string name="dragon_control_remove_next">Remove from Next Up</string>
++    <string name="dragon_control_restore_next">Restore to Next Up</string>
++    <string name="dragon_control_confirm_note">Only this profile is affected. Playback position and history are kept.</string>
++    <string name="dragon_control_confirm">Confirm</string>
++    <string name="dragon_control_refresh">Refresh</string>
++    <string name="dragon_control_count">Hidden media: %1$d</string>
++    <string name="dragon_control_inaccessible">Media unavailable</string>
++    <string name="dragon_control_open">Open</string>
++    <string name="dragon_control_progress">Progress: %1$d%% · %2$d / %3$d min</string>
++    <string name="dragon_control_play_count">Play count: %1$d</string>
++    <string name="dragon_control_last_played">Last played: %1$s</string>
++    <string name="dragon_control_episodes">Episodes watched: %1$d / %2$d · remaining: %3$d</string>
++    <string name="dragon_control_inherited">Hidden by a series or season. Restore its parent in Hidden media.</string>
 +</resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
 index cf49b425259b76cb9ab260c2bcf2f780ca006d4f..700163568932261484180b42554025cf4f99b139 100644
@@ -5193,6 +6515,248 @@ index 0000000000000000000000000000000000000000..da81a77143f93271eceb78af0c9b6a78
 +        assertFalse(accepted(archive = setOf(cert, hash)))
 +        assertFalse(accepted(installed = emptySet()))
 +        assertFalse(accepted(published = hash))
++    }
++}
+diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonWatchContractTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonWatchContractTest.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..f806d358796c5e179e9faf8d65b54da00a44b5ee
+--- /dev/null
++++ b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonWatchContractTest.kt
+@@ -0,0 +1,101 @@
++package com.github.damontecres.wholphin.dragon
++
++import com.github.damontecres.wholphin.data.model.BaseItem
++import com.github.damontecres.wholphin.data.model.HomeRowConfig
++import com.github.damontecres.wholphin.services.NavDrawerItemState
++import com.github.damontecres.wholphin.ui.nav.Destination
++import com.github.damontecres.wholphin.ui.nav.WATCH_CONTROL_INDEX
++import com.github.damontecres.wholphin.ui.nav.WATCH_FINDER_INDEX
++import com.github.damontecres.wholphin.ui.nav.selectedDrawerIndex
++import org.jellyfin.sdk.model.api.BaseItemDto
++import org.jellyfin.sdk.model.api.BaseItemKind
++import org.junit.Assert.*
++import org.junit.Test
++import java.util.UUID
++
++class DragonWatchContractTest {
++    private val user = UUID.fromString("11111111-2222-4333-8444-555555555555")
++    private val other = UUID.fromString("11111111-2222-4333-8444-666666666666")
++    private val film = UUID.fromString("11111111-2222-4333-8444-777777777777")
++    private val series = UUID.fromString("11111111-2222-4333-8444-888888888888")
++    private val server = UUID.fromString("11111111-2222-4333-8444-999999999999")
++    private val owner = WatchSession(server, "https://example.invalid/jellyfin", user, "synthetic-token")
++
++    @Test fun capabilitiesAreBoundToServerProfileAndToken() {
++        val status = WatchControlStatus(true, true, true)
++        val capabilities = WatchAvailability(owner, true, status)
++        assertSame(status, capabilities.forSession(owner).control)
++        for (different in listOf(owner.copy(userId = other), owner.copy(serverId = other),
++            owner.copy(token = "new-token"), owner.copy(server = "https://other.invalid"), null)) {
++            val result = capabilities.forSession(different)
++            assertFalse(result.complete)
++            assertNull(result.control)
++            assertNull(result.finder)
++        }
++        assertFalse(owner.toString().contains(owner.token))
++    }
++
++    @Test fun validateFinderStatusAndAccountIdentity() {
++        val status = FinderStatus(true, true, participants = listOf(FinderParticipant(user.toString(), "A")), userId = user.toString(), maxParticipants = 8)
++        assertSame(status, WatchContract.finderStatus(status, owner))
++        assertTrue(runCatching { WatchContract.finderStatus(status.copy(userId = other.toString()), owner) }.isFailure)
++        assertTrue(runCatching { WatchContract.finderStatus(status.copy(participants = emptyList()), owner) }.isFailure)
++        assertTrue(runCatching { WatchContract.finderStatus(status.copy(maxParticipants = 101), owner) }.isFailure)
++    }
++
++    @Test fun affinityNeedsExactlyOneReferencePerParticipant() {
++        val group = FinderSelect(true, listOf(user.toString(), other.toString()), FinderFilters(),
++            references = mapOf(user.toString() to film.toString(), other.toString() to series.toString()))
++        assertEquals(group, WatchContract.select(group, owner))
++        assertTrue(runCatching { WatchContract.select(group.copy(references = mapOf(user.toString() to film.toString())), owner) }.isFailure)
++        assertTrue(runCatching { WatchContract.select(group.copy(participants = listOf(other.toString())), owner) }.isFailure)
++        assertTrue(runCatching { WatchContract.select(group.copy(themes = listOf(0)), owner) }.isFailure)
++        assertTrue(runCatching { WatchContract.select(group.copy(participants = listOf(user.toString(), user.toString())), owner) }.isFailure)
++    }
++
++    @Test fun soloCannotSubmitGroupFiltersOrReferences() {
++        val solo = FinderSelect(false, listOf(user.toString()), FinderFilters(genres = listOf("Comedy"), excludeStarted = false))
++        val checked = WatchContract.select(solo, owner)
++        assertTrue(checked.filters.genres.isEmpty())
++        assertTrue(checked.filters.excludeStarted)
++        assertTrue(runCatching { WatchContract.select(solo.copy(references = mapOf(user.toString() to film.toString())), owner) }.isFailure)
++        assertTrue(runCatching { WatchContract.select(solo.copy(participants = listOf(user.toString(), other.toString())), owner) }.isFailure)
++    }
++
++    @Test fun resultMustMatchRequestedTypeAndParticipantCount() {
++        val solo = FinderSelect(false, listOf(user.toString()), FinderFilters(types = listOf("Movie")))
++        val media = WatchMedia(film.toString(), "Example", "Movie")
++        val result = FinderResult(listOf(media), listOf(film.toString()), 1, "local")
++        assertSame(result, WatchContract.result(result, solo))
++        assertTrue(runCatching { WatchContract.result(result.copy(participantCount = 2), solo) }.isFailure)
++        assertTrue(runCatching { WatchContract.result(result.copy(results = listOf(media.copy(type = "Series"))), solo) }.isFailure)
++        assertTrue(runCatching { WatchContract.result(result.copy(results = listOf(media, media)), solo) }.isFailure)
++    }
++
++    @Test fun globalExclusionsCannotComeFromAnotherProfile() {
++        val response = WatchHiddenIds(user.toString(), listOf(film.toString()), listOf(series.toString()))
++        assertEquals(setOf(film, series), WatchContract.hidden(response, user))
++        assertTrue(runCatching { WatchContract.hidden(response, other) }.isFailure)
++        assertTrue(runCatching { WatchContract.hidden(response.copy(itemIds = listOf("not-a-guid")), user) }.isFailure)
++    }
++
++    @Test fun homeScopesDoNotHideUnrelatedRowsOrStudioGroups() {
++        val episode = BaseItem(BaseItemDto(id = film, name = "Episode", type = BaseItemKind.EPISODE, seriesId = series))
++        val studio = BaseItem(BaseItemDto(id = film, name = "Studio", type = BaseItemKind.STUDIO))
++        val filter = WatchHomeFilter(resume = setOf(series))
++        assertTrue(watchFilteredHomeItem(episode, HomeRowConfig.ContinueWatching(), filter))
++        assertFalse(watchFilteredHomeItem(episode, HomeRowConfig.NextUp(), filter))
++        assertFalse(watchFilteredHomeItem(episode, null, filter))
++        assertTrue(watchFilteredHomeItem(episode, null, WatchHomeFilter(hidden = setOf(series))))
++        assertTrue(watchFilteredHomeItem(episode, HomeRowConfig.ContinueWatchingCombined(), WatchHomeFilter(nextUp = setOf(series))))
++        assertFalse(watchFilteredHomeItem(studio, null, WatchHomeFilter(hidden = setOf(film))))
++        assertFalse(watchFilteredHomeItem(null, null, filter))
++    }
++
++    @Test fun watchPagesHaveIndependentDrawerSelection() {
++        val empty = NavDrawerItemState()
++        assertEquals(WATCH_FINDER_INDEX, selectedDrawerIndex(listOf(Destination.Home(), Destination.DragonWatchFinder,
++            Destination.MediaItem(film, BaseItemKind.MOVIE)), empty))
++        assertEquals(WATCH_CONTROL_INDEX, selectedDrawerIndex(listOf(Destination.Home(), Destination.DragonWatchControl), empty))
++    }
++}
+diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonWatchHttpTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonWatchHttpTest.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..ec0cac9d8172108c2a4aa4b060e115a720ad401b
+--- /dev/null
++++ b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonWatchHttpTest.kt
+@@ -0,0 +1,129 @@
++package com.github.damontecres.wholphin.dragon
++
++import com.sun.net.httpserver.HttpServer
++import kotlinx.coroutines.runBlocking
++import kotlinx.serialization.json.jsonObject
++import kotlinx.serialization.json.jsonArray
++import kotlinx.serialization.json.jsonPrimitive
++import okhttp3.OkHttpClient
++import org.jellyfin.sdk.model.ClientInfo
++import org.jellyfin.sdk.model.DeviceInfo
++import org.junit.Assert.*
++import org.junit.Test
++import java.net.InetSocketAddress
++import java.util.UUID
++import java.util.concurrent.CopyOnWriteArrayList
++
++class DragonWatchHttpTest {
++    private val user = UUID.fromString("11111111-2222-4333-8444-555555555555")
++    private val other = UUID.fromString("11111111-2222-4333-8444-666666666666")
++    private val film = UUID.fromString("11111111-2222-4333-8444-777777777777")
++    private val series = UUID.fromString("11111111-2222-4333-8444-888888888888")
++    private val serverId = UUID.fromString("11111111-2222-4333-8444-999999999999")
++    private data class Call(val method: String, val path: String, val auth: String?, val body: String, val query: String?)
++    private data class Reply(val status: Int = 200, val text: String = "{}", val location: String? = null)
++    private fun withServer(handler: (Call) -> Reply, block: suspend (DragonWatchApi, WatchSession, List<Call>) -> Unit) {
++        val calls = CopyOnWriteArrayList<Call>()
++        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
++        server.createContext("/") { exchange ->
++            val call = Call(exchange.requestMethod, exchange.requestURI.path,
++                exchange.requestHeaders.getFirst("Authorization"),
++                exchange.requestBody.bufferedReader().use { it.readText() }, exchange.requestURI.rawQuery)
++            calls.add(call)
++            val reply = handler(call)
++            reply.location?.let { exchange.responseHeaders.set("Location", it) }
++            val bytes = reply.text.toByteArray(Charsets.UTF_8)
++            exchange.responseHeaders.set("Content-Type", "application/json")
++            exchange.sendResponseHeaders(reply.status, bytes.size.toLong())
++            exchange.responseBody.use { it.write(bytes) }
++            exchange.close()
++        }
++        server.start()
++        val http = OkHttpClient()
++        try {
++            val api = DragonWatchApi(http, ClientInfo(name = "Dragon Stream QA", version = "0.4.0-alpha01"),
++                DeviceInfo(id = "qa-device", name = "QA TV"))
++            runBlocking { block(api, WatchSession(serverId, "http://127.0.0.1:${server.address.port}/jellyfin", user, "profile-token"), calls) }
++        } finally {
++            server.stop(0)
++            http.connectionPool.evictAll()
++            http.dispatcher.executorService.shutdown()
++        }
++    }
++
++    @Test fun watchControlScopeUsesOnlyNonDestructivePluginApi() {
++        withServer({ call -> when (call.path) {
++            "/jellyfin/WatchControl/status" -> Reply(text = """{"hideEnabled":true,"resumeEnabled":true,"nextUpEnabled":true,"progressEnabled":true,"seriesProgressEnabled":true}""")
++            "/jellyfin/WatchControl/item/$film" -> Reply(text = """{"media":{"id":"$film","name":"Example","type":"Episode","seriesId":"$series","positionTicks":600000000,"runTimeTicks":1200000000,"played":false},"global":false,"inheritedGlobal":false,"resume":false,"nextUp":false}""")
++            "/jellyfin/WatchControl/change" -> Reply(text = """{"changed":true,"id":"$series","scope":"resume"}""")
++            "/jellyfin/WatchControl/items" -> Reply(text = """{"items":[{"itemId":"$film","scope":"global","media":{"id":"$film","name":"Example","type":"Episode"}}]}""")
++            "/jellyfin/WatchControl/hidden" -> Reply(text = """{"userId":"$user","itemIds":["$film"],"effectiveItemIds":["$film"]}""")
++            "/jellyfin/WatchControl/home-filter" -> Reply(text = """{"resumeIds":["$series"],"nextUpIds":[]}""")
++            else -> Reply(404)
++        } }) { api, owner, calls ->
++            assertTrue(api.controlStatus(owner).resumeEnabled)
++            assertEquals(600000000L, api.detail(owner, film).media.positionTicks)
++            assertEquals(series, watchGuid(api.change(owner, film, WatchScope.RESUME, true).id))
++            assertEquals(film, api.hiddenList(owner).single().id)
++            assertEquals(setOf(film), api.hidden(owner))
++            assertEquals(listOf(series.toString()), api.homeIds(owner).resumeIds)
++            assertEquals(listOf("GET","GET","POST","GET","GET","GET"), calls.map { it.method })
++            assertTrue(calls.all { it.auth!!.contains("profile-token") && it.query == null })
++            val body = WatchContract.json.parseToJsonElement(calls[2].body).jsonObject
++            assertEquals(setOf("itemId", "scope", "hide"), body.keys)
++            assertEquals(film.toString(), body.getValue("itemId").jsonPrimitive.content)
++            assertEquals("resume", body.getValue("scope").jsonPrimitive.content)
++            assertEquals("true", body.getValue("hide").jsonPrimitive.content)
++        }
++    }
++
++    @Test fun finderSendsRequiredDefaultsAndUsesOriginalMovieNightRoutes() {
++        withServer({ call -> when (call.path) {
++            "/jellyfin/MovieNight/status" -> Reply(text = """{"solo":true,"group":true,"preferences":{"types":["Movie","Series"],"libraries":[],"genres":[],"onlyUnseen":true},"participants":[{"id":"$user","name":"A"},{"id":"$other","name":"B"}],"userId":"$user","maxParticipants":4}""")
++            "/jellyfin/MovieNight/options" -> Reply(text = """{"genres":["Animation","Comedy"]}""")
++            "/jellyfin/MovieNight/references" -> Reply(text = """[{"id":"$film","name":"Example","type":"Movie","metadata":"ready"}]""")
++            "/jellyfin/MovieNight/themes" -> Reply(text = """{"themes":[{"id":42,"name":"Travel","count":12}],"index":{"status":"ready"}}""")
++            "/jellyfin/MovieNight/select" -> Reply(text = """{"results":[{"id":"$film","name":"Example","type":"Movie","year":2024,"genres":["Comedy"]}],"recent":["$film"],"participantCount":2,"engine":"tmdb","fallback":false}""")
++            else -> Reply(404)
++        } }) { api, owner, calls ->
++            val people = listOf(user.toString(), other.toString())
++            assertTrue(api.finderStatus(owner).group)
++            assertEquals(listOf("Animation", "Comedy"), api.options(owner, people).genres)
++            assertEquals(film, api.references(owner, other.toString(), "  Example  ").single().uuid)
++            assertEquals(42, api.themes(owner, people, "Travel").single().id)
++            val request = FinderSelect(true, people, FinderFilters(),
++                references = mapOf(user.toString() to film.toString(), other.toString() to series.toString()))
++            assertEquals(film, api.select(owner, request).results.single().uuid)
++            assertTrue(calls.all { it.auth!!.contains("profile-token") && it.query == null && it.path.startsWith("/jellyfin/MovieNight/") })
++            val body = WatchContract.json.parseToJsonElement(calls.last().body).jsonObject
++            assertEquals(0, body.getValue("recent").jsonArray.size)
++            val filters = body.getValue("filters").jsonObject
++            assertEquals(2, filters.getValue("types").jsonArray.size)
++            assertEquals(0, filters.getValue("libraries").jsonArray.size)
++            assertEquals(0, filters.getValue("genres").jsonArray.size)
++            assertEquals(2, body.getValue("references").jsonObject.size)
++            assertEquals("Example", WatchContract.json.parseToJsonElement(calls[2].body).jsonObject.getValue("query").jsonPrimitive.content)
++        }
++    }
++
++    @Test fun missingPluginAndRedirectNeverBecomeAValidResponse() {
++        withServer({ call -> when (call.path) {
++            "/jellyfin/WatchControl/status" -> Reply(404)
++            "/jellyfin/MovieNight/status" -> Reply(302, location = "/different-server")
++            else -> Reply(200, """{"solo":true,"group":false,"userId":"$user"}""")
++        } }) { api, owner, calls ->
++            assertEquals(404, (runCatching { api.controlStatus(owner) }.exceptionOrNull() as WatchApiException).status)
++            assertEquals(302, (runCatching { api.finderStatus(owner) }.exceptionOrNull() as WatchApiException).status)
++            assertEquals(2, calls.size)
++        }
++    }
++
++    @Test fun invalidGroupDoesNotIssueHttpRequestAndOtherProfileIsRejected() {
++        withServer({ Reply(text = """{"solo":true,"group":false,"userId":"$other"}""") }) { api, owner, calls ->
++            assertTrue(runCatching { api.select(owner, FinderSelect(true, listOf(other.toString()), FinderFilters())) }.isFailure)
++            assertTrue(calls.isEmpty())
++            assertTrue(runCatching { api.finderStatus(owner) }.isFailure)
++            assertEquals(1, calls.size)
++        }
 +    }
 +}
 diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/HomeScreenSectionsTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/HomeScreenSectionsTest.kt

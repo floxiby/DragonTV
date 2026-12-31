@@ -1,6 +1,6 @@
 # Dragon Stream 0.4.0-alpha01
 
-**Statut : première étape de développement de la 0.4.0.** Dragon Stream 0.3.0-alpha01 a été testée et validée sur TV le 31 décembre 2026. La branche dev/0.4.0 valide les corrections sans publier une nouvelle APK signée. Watch Control et Watch Finder restent à intégrer avant la validation du lot 0.4.0.
+**Statut : développement de la 0.4.0.** Dragon Stream 0.3.0-alpha01 a été testée et validée sur TV le 31 décembre 2026. La première étape de la 0.4.0 a réussi les 50 tests et la compilation sur [la CI](https://github.com/floxiby/DragonTV/actions/runs/52978220241). Watch Control et Watch Finder sont intégrés dans la branche dev/0.4.0 ; les nouveaux tests et la compilation complète doivent être validés avant publication signée.
 
 Application Android TV / Google TV dérivée de Wholphin. Base : [Wholphin v1.1.2](https://github.com/damontecres/Wholphin/tree/v1.1.2), commit `c530f5c5f6092880fb21ab29b4f300a74aa66b3b`. Licence GPL-2.0 : voir LICENSE et le dépôt source amont. Les noms, crédits et licences amont sont conservés dans le code. L'application a un identifiant indépendant (`fr.dragon.tv.debug` en debug, `fr.dragon.tv` en release).
 
@@ -11,7 +11,10 @@ Application Android TV / Google TV dérivée de Wholphin. Base : [Wholphin v1.1.
 - Versions serveur : le contrôle informatif s'exécute après l'affichage du sélecteur ; Quick Connect est vérifié lorsqu'il est utile. Contrôle automatique des mises à jour après la sélection du profil et annulation à la sortie de l'activité. Suppression du préchauffage redondant des codecs au démarrage (initialisation déjà paresseuse dans le service de lecture). Aucun changement du moteur de lecture.
 - Diagnostic local : mesure du chargement complet du sélecteur, en plus des étapes de démarrage et profil déjà disponibles. Les gains effectifs restent à mesurer sur le téléviseur ; aucun temps chiffré n'est promis.
 - Tests de contrat de chargement, cas avec/sans Bonfire, session expirée et erreurs, vérification de l'ordre des entrées du menu. Les tests précédents sont conservés. Les tests de démarrage amont sont adaptés à la signature du constructeur et vérifient que le profil est toujours verrouillé avant d'afficher le sélecteur. Le premier build 0.4.0 a compilé le code principal mais échoué à la compilation de l'ancien test ; le test a été corrigé. Au deuxième passage, 48 tests sur 50 ont réussi ; les deux tests d'analyse de version utilisaient encore 0.3.0-alpha01 comme valeur attendue. Ils comparent maintenant la version Android réellement compilée à sa représentation normalisée, et vérifient la transition historique alpha/stable indépendamment. Le workflow continue de vérifier le numéro exact de l'APK.
-- Watch Control et Watch Finder : intégrations prévues pour le lot 0.4.0, pas encore activées dans cette première étape. L'API HTTP de Watch Control est documentée ; le dépôt WatchFinder-Jellyfin est vide au moment du contrôle, donc il faut valider le contrat depuis les sources de la version réellement installée avant de générer un APK de test complet.
+- Watch Control : menu Médias masqués, recherche et restauration ; appui long sur un film, une série, une saison ou un épisode pour accéder aux actions de masquage, de restauration et aux statistiques. Retrait de Continuer à regarder et À suivre via les scopes dédiés, avec une confirmation et sans effacement de la position de lecture. Les filtres serveur s’appliquent aux listes natives ; les rangées HSS sont filtrées en complément (meilleur effort avec délai borné ; les rangées combinées distinguent la reprise et À suivre par la position de lecture).
+- Watch Finder : menu dédié, tirage au sort film/série non vu ou toute collection, recommandations de groupe, choix des participants, genres, affinités (une référence par participant), recherche de thèmes, résultats ouvrant les fiches natives. Les résultats, droits, bibliothèques communes et métadonnées sont déterminés par le serveur. Les affinités et thèmes nécessitent la version 1.1.1 et un index exploitable ; les problèmes de références côté serveur ne sont pas corrigés par le client Android.
+- Contrats vérifiés dans les sources des plugins : routes /WatchControl et /MovieNight (nom historique de Watch Finder). Détection indépendante après sélection du profil, menus facultatifs, jeton du profil actif, annulation et contrôle de session, redirections HTTP désactivées. Aucun endpoint administrateur appelé. Les serveurs sans ces plugins conservent leurs fonctions natives.
+- Tests ajoutés : 12 tests de contrat et HTTP (identité du profil, scopes, payloads, filtres HSS, recommandations, absence, redirections, navigation). La navigation à la télécommande et les performances réelles restent à valider sur TV.
 
 ## Nouveautés 0.3.0-alpha01
 
@@ -87,7 +90,7 @@ Sur Linux, avec Git, Java 21 et SDK Android (consulter le catalogue `gradle/libs
 ```bash
 bash scripts/apply.sh
 cd wholphin
-./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --tests '*DragonUpdateTest' --tests '*HomeScreenSectionsTest' --tests '*DragonNavigationTest' --no-daemon
+./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --tests '*DragonUpdateTest' --tests '*HomeScreenSectionsTest' --tests '*DragonNavigationTest' --tests '*DragonWatchContractTest' --tests '*DragonWatchHttpTest' --tests '*DragonStartupTest' --tests '*TestMainActivityViewModel.startup*' --no-daemon
 ./gradlew :app:assembleDefaultDebug --no-daemon
 ```
 

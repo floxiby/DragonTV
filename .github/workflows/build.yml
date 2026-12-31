@@ -108,7 +108,7 @@ jobs:
           fi
       - name: Test startup, navigation, theme, Bonfire, HSS and secure updater
         working-directory: wholphin
-        run: ./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --tests '*DragonUpdateTest' --tests '*HomeScreenSectionsTest' --tests '*DragonNavigationTest' --tests '*DragonStartupTest' --tests '*TestMainActivityViewModel.startup*' --no-daemon
+        run: ./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --tests '*DragonUpdateTest' --tests '*HomeScreenSectionsTest' --tests '*DragonNavigationTest' --tests '*DragonWatchContractTest' --tests '*DragonWatchHttpTest' --tests '*DragonStartupTest' --tests '*TestMainActivityViewModel.startup*' --no-daemon
       - name: Build optimized DEV APK
         working-directory: wholphin
         env:
@@ -219,4 +219,4 @@ jobs:
           gh release create "$tag" DragonTV-DEV.apk DragonTV-DEV.apk.sha256 DragonTV-DEV.cert-sha256 \
             --target "$GITHUB_SHA" --prerelease \
             --title "Dragon Stream 0.4.0-alpha01 (DEV)" \
-            --notes "Optimisation du démarrage : profils Bonfire prioritaires, vérifications secondaires différées. Paramètres après toutes les bibliothèques. Identité visuelle et mise à jour permanente conservées. APK universel DEV optimisé. Validation sur téléviseur à effectuer."
+            --notes "Optimisation du démarrage : profils Bonfire prioritaires, vérifications secondaires différées. Paramètres après toutes les bibliothèques. Watch Control : masquage, restauration, exclusions de l’accueil et progression. Watch Finder : tirage au sort, groupe, affinités et thèmes. Identité visuelle et mise à jour permanente conservées. APK universel DEV optimisé. Validation sur téléviseur à effectuer."
