@@ -1,8 +1,15 @@
-# Dragon TV 0.2.0-alpha01
+# Dragon TV 0.2.0-alpha02
 
 **Statut : version de développement.** La 0.1.1-alpha01 avec signature permanente a été validée sur une TV par le testeur. La 0.2.0 synchronise l'accueil natif avec Home Screen Sections.
 
 Application Android TV / Google TV dérivée de Wholphin. Base : [Wholphin v1.1.2](https://github.com/damontecres/Wholphin/tree/v1.1.2), commit `c530f5c5f6092880fb21ab29b4f300a74aa66b3b`. Licence GPL-2.0 : voir LICENSE et le dépôt source amont. Les noms, crédits et licences amont sont conservés dans le code. L'application a un identifiant indépendant (`fr.dragon.tv.debug` en debug, `fr.dragon.tv` en release).
+
+## Nouveautés 0.2.0-alpha02
+
+- Studio Collections : logos centrés, mise à l'échelle proportionnelle (sans étirement ni recadrage), marges intérieures des cartes. Les autres cartes de studio gardent leur rendu natif.
+- Libellés français : « Télécharger et mettre à jour », « Rechercher et télécharger », « Combiner Continuer à regarder et À suivre ». Correction des entités HTML affichées littéralement.
+- Test de régression de la mise à l'échelle des logos au format panoramique, vertical, carré et paysage ; contrôle XML des trois libellés avant compilation.
+- La 0.2.0-alpha01 a été compilée, signée et publiée après [succès des tests](https://github.com/floxiby/DragonTV/actions/runs/52940808395). La synchronisation HSS fonctionne sur la télévision du testeur. Le rendu des logos est à revalider.
 
 ## Nouveautés 0.2.0-alpha01
 
