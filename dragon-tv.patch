@@ -4344,6 +4344,224 @@ index 01f924c116d0021446b91251cc2f879669105df3..bcd51414cd6aa15882c75da14e976496
      <external-path name="external_files" path="Download"/>
 +    <cache-path name="dragon_updates" path="dragon-updates/" />
  </paths>
+diff --git a/app/src/test/java/com/github/damontecres/wholphin/TestMainActivityViewModel.kt b/app/src/test/java/com/github/damontecres/wholphin/TestMainActivityViewModel.kt
+index 1de5becd48ad2d2b3985d5e9a32ca7c115eb830e..1cdb46ea8d3f111e912603cdbe42e6201ee9c453 100644
+--- a/app/src/test/java/com/github/damontecres/wholphin/TestMainActivityViewModel.kt
++++ b/app/src/test/java/com/github/damontecres/wholphin/TestMainActivityViewModel.kt
+@@ -11,7 +11,6 @@ import com.github.damontecres.wholphin.preferences.AppPreferences
+ import com.github.damontecres.wholphin.preferences.update
+ import com.github.damontecres.wholphin.services.AppUpgradeHandler
+ import com.github.damontecres.wholphin.services.BackdropService
+-import com.github.damontecres.wholphin.services.DeviceProfileService
+ import com.github.damontecres.wholphin.services.IntentResult
+ import com.github.damontecres.wholphin.services.IntentService
+ import com.github.damontecres.wholphin.services.NavigationManager
+@@ -32,6 +31,7 @@ import io.mockk.mockkStatic
+ import io.mockk.slot
+ import io.mockk.unmockkStatic
+ import io.mockk.verify
++import io.mockk.verifyOrder
+ import kotlinx.coroutines.ExperimentalCoroutinesApi
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.flow
+@@ -54,7 +54,6 @@ class TestMainActivityViewModel {
+     private val serverRepository: ServerRepository = mockk()
+     private val setupNavigationManager: SetupNavigationManager = mockk(relaxed = true)
+     private val navigationManager: NavigationManager = mockk(relaxed = true)
+-    private val deviceProfileService: DeviceProfileService = mockk()
+     private val backdropService: BackdropService = mockk(relaxed = true)
+     private val appUpgradeHandler: AppUpgradeHandler = mockk()
+     private val intentService: IntentService = mockk()
+@@ -66,7 +65,6 @@ class TestMainActivityViewModel {
+             serverRepository,
+             setupNavigationManager,
+             navigationManager,
+-            deviceProfileService,
+             backdropService,
+             appUpgradeHandler,
+             intentService,
+@@ -109,142 +107,63 @@ class TestMainActivityViewModel {
+             }
+     }
+ 
++    private suspend fun assertPickerDestination(expected: SetupDestination) {
++        every { serverRepository.lockForProfilePicker() } returns Unit
++        viewModel.handleAppStart()
++        verifyOrder {
++            serverRepository.lockForProfilePicker()
++            navigationManager.reloadHome()
++            setupNavigationManager.navigateTo(expected)
++        }
++        verify(exactly = 1) { serverRepository.lockForProfilePicker() }
++        verify(exactly = 1) { setupNavigationManager.navigateTo(expected) }
++        coVerify(exactly = 0) { serverRepository.restoreLastSession() }
++        coVerify(exactly = 0) { serverRepository.tryChangeUser(any(), any()) }
++    }
++
+     @Test
+-    fun `Test auto sign in with unprotected profile`() =
++    fun startupWithUnprotectedProfileAlwaysLocks() =
+         runTest(testDispatcher) {
+-            setupPreferences {
+-                signInAutomatically = true
+-            }
++            setupPreferences { signInAutomatically = true }
+             every { serverRepository.current } returns MutableStateFlow(currentUser)
+-//            coEvery { serverRepository.tryRestoreSession(serverId, userId) } returns currentUser
+-//            coEvery { serverRepository.restoreLastSession() } returns
+-//                RestoredSession.Success(currentUser)
+-
+-            viewModel.handleAppStart()
+-
+-            val slot = slot<SetupDestination>()
+-            verify { setupNavigationManager.navigateTo(capture(slot)) }
+-            slot.captured.let { destination ->
+-                Assert.assertTrue(
+-                    "destination is ${destination::class}",
+-                    destination is SetupDestination.AppContent,
+-                )
+-                destination as SetupDestination.AppContent
+-                Assert.assertEquals(currentUser, destination.current)
+-            }
+-            coVerify(exactly = 0) { serverRepository.restoreLastSession() }
++            assertPickerDestination(SetupDestination.UserList(currentUser.server))
+             coVerify(exactly = 0) { serverRepository.getMostRecentServer() }
+         }
+ 
+     @Test
+-    fun `Test auto sign disabled in with current server`() =
+-        runTest {
+-            setupPreferences {
+-                signInAutomatically = false
+-            }
+-            every { serverRepository.current } returns MutableStateFlow<CurrentUser?>(currentUser)
+-//            coEvery { serverRepository.restoreSession(serverId, userId) } returns currentUser
+-            coEvery { serverRepository.getMostRecentServer() } returns
+-                RestoredSession.ServerOnly(server)
+-
+-            viewModel.handleAppStart()
+-
+-            coVerify(exactly = 0) { serverRepository.tryChangeUser(any(), any()) }
+-            coVerify(exactly = 0) { serverRepository.restoreLastSession() }
+-            coVerify(exactly = 1) { serverRepository.getMostRecentServer() }
+-            val args = mutableListOf<SetupDestination>()
+-            verify { setupNavigationManager.navigateTo(capture(args)) }
+-            Assert.assertEquals(1, args.size)
+-            args[0].let { destination ->
+-                Assert.assertTrue(
+-                    "destination is ${destination::class}",
+-                    destination is SetupDestination.UserList,
+-                )
+-                destination as SetupDestination.UserList
+-                Assert.assertEquals(currentUser.server, destination.server)
+-            }
++    fun startupWithAutomaticSignInDisabledAlwaysLocks() =
++        runTest(testDispatcher) {
++            setupPreferences { signInAutomatically = false }
++            every { serverRepository.current } returns MutableStateFlow(currentUser)
++            assertPickerDestination(SetupDestination.UserList(currentUser.server))
++            coVerify(exactly = 0) { serverRepository.getMostRecentServer() }
+         }
+ 
+     @Test
+-    fun `Test auto sign in, hot load, with protected profile`() =
+-        runTest {
+-            setupPreferences {
+-                signInAutomatically = true
+-            }
+-            every { serverRepository.current } returns
+-                MutableStateFlow<CurrentUser?>(
+-                    protectedCurrentUser,
+-                )
+-            coEvery {
+-                serverRepository.tryChangeUser(serverId, userId)
+-            } returns null
+-            coEvery { serverRepository.restoreLastSession() } returns
+-                RestoredSession.ServerOnly(server)
+-
+-            viewModel.handleAppStart()
+-
+-            coVerify(exactly = 0) { serverRepository.tryChangeUser(serverId, userId) }
+-            val args = mutableListOf<SetupDestination>()
+-            verify { setupNavigationManager.navigateTo(capture(args)) }
+-            Assert.assertEquals(1, args.size)
+-            args[0].let { destination ->
+-                Assert.assertTrue(
+-                    "destination is ${destination::class}",
+-                    destination is SetupDestination.UserList,
+-                )
+-                destination as SetupDestination.UserList
+-                Assert.assertEquals(currentUser.server, destination.server)
+-            }
++    fun startupWithProtectedProfileAlwaysLocks() =
++        runTest(testDispatcher) {
++            setupPreferences { signInAutomatically = true }
++            every { serverRepository.current } returns MutableStateFlow(protectedCurrentUser)
++            assertPickerDestination(SetupDestination.UserList(protectedCurrentUser.server))
++            coVerify(exactly = 0) { serverRepository.getMostRecentServer() }
+         }
+ 
+     @Test
+-    fun `Test auto sign in, cold load, with protected profile`() =
+-        runTest {
+-            setupPreferences {
+-                signInAutomatically = true
+-            }
++    fun startupColdLoadWithKnownServerShowsPickerWithoutRestoringSession() =
++        runTest(testDispatcher) {
+             every { serverRepository.current } returns MutableStateFlow<CurrentUser?>(null)
+-            coEvery { serverRepository.restoreLastSession() } returns
+-                RestoredSession.ServerOnly(server)
+-            coEvery {
+-                serverRepository.tryChangeUser(serverId, userId)
+-            } returns null
+-
+-            viewModel.handleAppStart()
+-
+-            coVerify(exactly = 1) { serverRepository.restoreLastSession() }
+-            val slot = slot<SetupDestination>()
+-            verify { setupNavigationManager.navigateTo(capture(slot)) }
+-            slot.captured.let { destination ->
+-                Assert.assertTrue(
+-                    "destination is ${destination::class}",
+-                    destination is SetupDestination.UserList,
+-                )
+-                destination as SetupDestination.UserList
+-                Assert.assertEquals(currentUser.server, destination.server)
+-            }
++            coEvery { serverRepository.getMostRecentServer() } returns RestoredSession.ServerOnly(server)
++            assertPickerDestination(SetupDestination.UserList(server))
++            coVerify(exactly = 1) { serverRepository.getMostRecentServer() }
+         }
+ 
+     @Test
+-    fun `Test auto sign in, no current user`() =
+-        runTest {
+-            setupPreferences {
+-                signInAutomatically = true
+-            }
++    fun startupWithoutKnownServerShowsServerList() =
++        runTest(testDispatcher) {
+             every { serverRepository.current } returns MutableStateFlow<CurrentUser?>(null)
+-            coEvery { serverRepository.restoreLastSession() } returns RestoredSession.None
+-
+-            viewModel.handleAppStart()
+-
+-            coVerify(exactly = 1) { serverRepository.restoreLastSession() }
+-            val slot = slot<SetupDestination>()
+-            verify { setupNavigationManager.navigateTo(capture(slot)) }
+-            slot.captured.let { destination ->
+-                Assert.assertTrue(
+-                    "destination is ${destination::class}",
+-                    destination is SetupDestination.ServerList,
+-                )
+-            }
++            coEvery { serverRepository.getMostRecentServer() } returns RestoredSession.None
++            assertPickerDestination(SetupDestination.ServerList)
++            coVerify(exactly = 1) { serverRepository.getMostRecentServer() }
+         }
+ 
+     @Test
 diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/BonfireContractTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/BonfireContractTest.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..8c6dc5130b2662c59e00ef8a6c52ac6c5473e613

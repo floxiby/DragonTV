@@ -108,7 +108,7 @@ jobs:
           fi
       - name: Test startup, navigation, theme, Bonfire, HSS and secure updater
         working-directory: wholphin
-        run: ./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --tests '*DragonUpdateTest' --tests '*HomeScreenSectionsTest' --tests '*DragonNavigationTest' --tests '*DragonStartupTest' --no-daemon
+        run: ./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --tests '*DragonUpdateTest' --tests '*HomeScreenSectionsTest' --tests '*DragonNavigationTest' --tests '*DragonStartupTest' --tests '*TestMainActivityViewModel.startup*' --no-daemon
       - name: Build optimized DEV APK
         working-directory: wholphin
         env:
