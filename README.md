@@ -1,6 +1,6 @@
 # Dragon TV 0.2.0-alpha02
 
-**Statut : version de développement.** La 0.1.1-alpha01 avec signature permanente a été validée sur une TV par le testeur. La 0.2.0 synchronise l'accueil natif avec Home Screen Sections.
+**Statut : version de développement 0.2.0-alpha02 validée sur une TV par le testeur.** La 0.2.0 synchronise l'accueil natif avec Home Screen Sections.
 
 Application Android TV / Google TV dérivée de Wholphin. Base : [Wholphin v1.1.2](https://github.com/damontecres/Wholphin/tree/v1.1.2), commit `c530f5c5f6092880fb21ab29b4f300a74aa66b3b`. Licence GPL-2.0 : voir LICENSE et le dépôt source amont. Les noms, crédits et licences amont sont conservés dans le code. L'application a un identifiant indépendant (`fr.dragon.tv.debug` en debug, `fr.dragon.tv` en release).
 
@@ -9,7 +9,7 @@ Application Android TV / Google TV dérivée de Wholphin. Base : [Wholphin v1.1.
 - Studio Collections : logos centrés, mise à l'échelle proportionnelle (sans étirement ni recadrage), marges intérieures des cartes. Les autres cartes de studio gardent leur rendu natif.
 - Libellés français : « Télécharger et mettre à jour », « Rechercher et télécharger », « Combiner Continuer à regarder et À suivre ». Correction des entités HTML affichées littéralement.
 - Test de régression de la mise à l'échelle des logos au format panoramique, vertical, carré et paysage ; contrôle XML des trois libellés avant compilation.
-- La 0.2.0-alpha01 a été compilée, signée et publiée après [succès des tests](https://github.com/floxiby/DragonTV/actions/runs/52940808395). La synchronisation HSS fonctionne sur la télévision du testeur. Le rendu des logos est à revalider.
+- La 0.2.0-alpha01 a été compilée, signée et publiée après [succès des tests](https://github.com/floxiby/DragonTV/actions/runs/52940808395). La synchronisation HSS fonctionne sur la télévision du testeur. La 0.2.0-alpha02 a été testée et validée sur sa télévision le 31 décembre 2026.
 
 ## Nouveautés 0.2.0-alpha01
 
@@ -94,13 +94,13 @@ Le workflow `.github/workflows/build.yml` reprend ces opérations sur un runner 
 - Vérification des SHA des fichiers amont lus par rapport à l'arbre Git du tag.
 - Application du diff Git à une copie locale des fichiers source amont concernés ; vérification octet par octet du résultat.
 - Validation XML des ressources modifiées et contrôle syntaxique du script Bash.
-- Les CI alpha01 et alpha02 ont réussi ; l'alpha02 a été installée et utilisée sur une TV. Les tests HTTP de Bonfire ont réussi dans la branche QA alpha02. Pour l'alpha03, vérifications locales de l'application du correctif et des ressources XML ; tests et compilation via CI. L'alpha03 a été validée sur la télévision du testeur. Les [tests de régression et la compilation de la 0.1.1 ont réussi](https://github.com/floxiby/DragonTV/actions/runs/52856936330), avec vérification de l’APK optimisé. Ce premier essai n’a pas publié d’APK : la clé permanente restait à configurer. La [publication signée 0.1.1-alpha01](https://github.com/floxiby/DragonTV/actions/runs/52929832683) a ensuite réussi et l'installation sur la télévision a été validée. Les tests de la 0.2.0 sont exécutés avant publication ; la validation sur TV reste nécessaire.
+- Les CI alpha01 et alpha02 ont réussi ; l'alpha02 a été installée et utilisée sur une TV. Les tests HTTP de Bonfire ont réussi dans la branche QA alpha02. Pour l'alpha03, vérifications locales de l'application du correctif et des ressources XML ; tests et compilation via CI. L'alpha03 a été validée sur la télévision du testeur. Les [tests de régression et la compilation de la 0.1.1 ont réussi](https://github.com/floxiby/DragonTV/actions/runs/52856936330), avec vérification de l’APK optimisé. Ce premier essai n’a pas publié d’APK : la clé permanente restait à configurer. La [publication signée 0.1.1-alpha01](https://github.com/floxiby/DragonTV/actions/runs/52929832683) a ensuite réussi et l'installation sur la télévision a été validée. Les [tests et la publication signée de la 0.2.0-alpha02](https://github.com/floxiby/DragonTV/actions/runs/52950245188) ont réussi ; la version a été testée et validée sur la télévision du testeur.
 
 ## Roadmap validée
 
 - 0.1.0 : sélecteur Bonfire et expérience de base, lecture native, tests et stabilisation. Validée (alpha03).
 - 0.1.1 : signature permanente, mise à jour intégrée et diagnostic local. Validée (alpha01).
-- 0.2.0 : synchronisation Home Screen Sections et repli sur l'accueil natif ; Studio Collections / Collection Shuffle. En validation (alpha01).
+- 0.2.0 : synchronisation Home Screen Sections et repli sur l'accueil natif ; Studio Collections / Collection Shuffle. Validée (alpha02).
 - 0.3.0 : peau graphique et navigation améliorées.
 - 0.4.0 : Watch Control / Watch Finder.
 - 0.5.0 : Media Support.
