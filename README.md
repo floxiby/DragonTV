@@ -1,10 +1,10 @@
-# Dragon Stream 0.3.0-alpha01 (préparation)
+# Dragon Stream 0.3.0-alpha01
 
-**Statut : développement sur `dev/0.3.0`, pas encore distribuable.** Dragon TV 0.2.0-alpha02 reste la version validée sur TV. Logo et bannière définitifs en attente. Le dépôt et les identifiants techniques restent inchangés pour la compatibilité des mises à jour.
+**Statut : version de développement.** Dragon TV 0.2.0-alpha02 reste la version validée sur TV. Les ressources définitives Dragon Stream sont intégrées. Les identifiants techniques restent inchangés pour la compatibilité des mises à jour.
 
 Application Android TV / Google TV dérivée de Wholphin. Base : [Wholphin v1.1.2](https://github.com/damontecres/Wholphin/tree/v1.1.2), commit `c530f5c5f6092880fb21ab29b4f300a74aa66b3b`. Licence GPL-2.0 : voir LICENSE et le dépôt source amont. Les noms, crédits et licences amont sont conservés dans le code. L'application a un identifiant indépendant (`fr.dragon.tv.debug` en debug, `fr.dragon.tv` en release).
 
-## Nouveautés 0.3.0-alpha01 (en préparation)
+## Nouveautés 0.3.0-alpha01
 
 - Nouveau nom visible : Dragon Stream (DEV pour le canal de développement), sans modification de l'identifiant Android, du certificat, du dossier de données, du dépôt GitHub ni des noms techniques des assets GitHub. Les installations Dragon TV existantes continueront à recevoir les mises à jour.
 - Thème par défaut bleu nuit, violet et bleu clair. La valeur de préférence historique PURPLE est conservée ; les autres thèmes et réglages par profil sont inchangés.
@@ -12,7 +12,8 @@ Application Android TV / Google TV dérivée de Wholphin. Base : [Wholphin v1.1.
 - Sélection des profils Bonfire : cartes régulières, focus lisible, avatar centré, indication du profil actif et du PIN. Le choix du profil, le PIN, la connexion et les routes Jellyfin ne changent pas.
 - Les fonctionnalités HSS, Studio Collections et de lecture validées restent inchangées.
 - Tests de navigation, isolation des profils, contraste des couleurs, compatibilité du système de mise à jour et régressions antérieures. Le workflow dev/0.3.0 compile sans clé permanente et ne publie aucun APK ; publication sur main seulement après intégration et approbation des logos, matérialisée par branding/FINALIZED.md.
-- Restent à intégrer : identifiants visuels définitifs (icône, bannière et éventuels écrans d'accueil), puis validation complète sur TV.
+- Identité visuelle définitive : icône Android, icône ronde, bannière Android TV 16:9, logo du sélecteur de profils et écran de chargement fourni. Aucun temps d'attente imposé pour afficher l'écran de démarrage. Les images du dossier `branding/android-res` sont vérifiées par empreinte SHA-256 et intégrées par `scripts/apply.sh`. Le visuel de bannière fourni est conservé sans texte ajouté ; cela reste à adapter si une distribution officielle Android TV est envisagée.
+- Les [tests du lot 0.3.0 avant intégration des logos](https://github.com/floxiby/DragonTV/actions/runs/52961012305) sont réussis. La CI finale vérifie aussi les dimensions et références des ressources d'identité ; la validation sur TV du rendu et de la navigation reste à effectuer.
 
 ## Nouveautés 0.2.0-alpha02
 
@@ -41,7 +42,7 @@ Application Android TV / Google TV dérivée de Wholphin. Base : [Wholphin v1.1.
 
 ## Configurer la signature définitive (une seule fois)
 
-Depuis le PC Windows du propriétaire, installer GitHub CLI et Java 21 (JDK). Exécuter le script [scripts/setup-signing.ps1](scripts/setup-signing.ps1) après lecture. La clé `%LOCALAPPDATA%\DragonTV\Signing\dragon-tv-dev.p12` et son mot de passe restent privés. Sauvegarder la clé et conserver le mot de passe séparément. Ne jamais les committer, ni les envoyer dans une conversation. Les secrets Actions sont `DRAGON_SIGNING_KEY` et `DRAGON_SIGNING_PASSWORD`, la variable publique est `DRAGON_SIGNING_CERT_SHA256`. Une fois configurés, lancer le workflow depuis Actions > Build Dragon TV alpha > Run workflow sur main.
+Depuis le PC Windows du propriétaire, installer GitHub CLI et Java 21 (JDK). Exécuter le script [scripts/setup-signing.ps1](scripts/setup-signing.ps1) après lecture. La clé `%LOCALAPPDATA%\DragonTV\Signing\dragon-tv-dev.p12` et son mot de passe restent privés. Sauvegarder la clé et conserver le mot de passe séparément. Ne jamais les committer, ni les envoyer dans une conversation. Les secrets Actions sont `DRAGON_SIGNING_KEY` et `DRAGON_SIGNING_PASSWORD`, la variable publique est `DRAGON_SIGNING_CERT_SHA256`. Une fois configurés, lancer le workflow depuis Actions > Build Dragon Stream alpha > Run workflow sur main.
 
 ## Nouveautés alpha03
 
@@ -111,7 +112,7 @@ Le workflow `.github/workflows/build.yml` reprend ces opérations sur un runner 
 - 0.1.0 : sélecteur Bonfire et expérience de base, lecture native, tests et stabilisation. Validée (alpha03).
 - 0.1.1 : signature permanente, mise à jour intégrée et diagnostic local. Validée (alpha01).
 - 0.2.0 : synchronisation Home Screen Sections et repli sur l'accueil natif ; Studio Collections / Collection Shuffle. Validée (alpha02).
-- 0.3.0 : identité Dragon Stream et navigation améliorée. En développement, logos définitifs en attente.
+- 0.3.0 : identité Dragon Stream et navigation améliorée. Ressources définitives intégrées, tests et validation TV avant validation du lot.
 - 0.4.0 : Watch Control / Watch Finder.
 - 0.5.0 : Media Support.
 - 0.6.0 : optimisation, accessibilité et personnalisation.

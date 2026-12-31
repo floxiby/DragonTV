@@ -11,7 +11,7 @@ jobs:
     outputs:
       signed: ${{ steps.signing.outputs.ready }}
     steps:
-      - name: Checkout Dragon TV patch
+      - name: Checkout Dragon Stream patch and assets
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -23,7 +23,7 @@ jobs:
           fetch-depth: 0
           path: wholphin
           persist-credentials: false
-      - name: Apply Dragon TV changes
+      - name: Apply Dragon Stream changes
         run: bash scripts/apply.sh wholphin
       - name: Verify French labels
         shell: bash
@@ -46,24 +46,37 @@ jobs:
           PY
       - name: Install Android toolchain
         uses: ./wholphin/.github/actions/setup
-      - name: Require finalized logos before release
-        if: github.ref == 'refs/heads/main'
+      - name: Verify final Android TV branding
         shell: bash
         run: |
           set -euo pipefail
-          test -s branding/FINALIZED.md || { echo "::error::Final logo and TV banner have not yet been approved and integrated."; exit 1; }
-          for kind in launcher banner; do
-            path="wholphin/app/src/main/res/drawable/dragon_tv_${kind}.xml"
-            if [[ -f "$path" ]]; then
-              old_launcher=1d6646391fae78898ba83a19ea7c56e84edd9e70
-              old_banner=a0a731218e050f62648dbc165c9e1465b6c770f5
-              old="old_${kind}"
-              if [[ "$(git hash-object "$path")" == "${!old}" ]] && grep -Fq "@drawable/dragon_tv_${kind}" wholphin/app/src/main/AndroidManifest.xml; then
-                echo "::error::The original Dragon TV $kind image is still in use."
-                exit 1
-              fi
-            fi
-          done
+          test -s branding/FINALIZED.md
+          python3 - <<'PY'
+          import struct
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          app = ET.parse("wholphin/app/src/main/AndroidManifest.xml").find("application")
+          ns = "{http://schemas.android.com/apk/res/android}"
+          assert app.attrib[ns+"icon"] == "@mipmap/dragon_stream_launcher"
+          assert app.attrib[ns+"roundIcon"] == "@mipmap/dragon_stream_round"
+          assert app.attrib[ns+"banner"] == "@drawable/dragon_stream_banner"
+          root = Path("wholphin/app/src/main/res")
+          def check_png(path, width, height):
+              header = path.read_bytes()[:24]
+              assert header[:8].hex() == "89504e470d0a1a0a", path
+              assert struct.unpack(">II", header[16:24]) == (width, height), path
+          for density,size in [("mdpi",48),("hdpi",72),("xhdpi",96),("xxhdpi",144),("xxxhdpi",192)]:
+              for kind in ("launcher","round"):
+                  check_png(root/f"mipmap-{density}/dragon_stream_{kind}.png",size,size)
+          check_png(root/"drawable-xhdpi/dragon_stream_banner.png",320,180)
+          check_png(root/"drawable-xxxhdpi/dragon_stream_banner.png",640,360)
+          check_png(root/"drawable-nodpi/dragon_stream_mark.png",256,256)
+          splash = (root/"drawable-nodpi/dragon_stream_splash.webp").read_bytes()
+          assert splash[:4] == b"RIFF" and splash[8:12] == b"WEBP"
+          assert not (root/"drawable/dragon_tv_launcher.xml").exists()
+          assert not (root/"drawable/dragon_tv_banner.xml").exists()
+          print("Final brand resources: OK")
+          PY
       - name: Check signing configuration
         if: github.ref == 'refs/heads/main'
         id: signing
@@ -83,7 +96,7 @@ jobs:
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Test Bonfire, Home Screen Sections and secure updater
+      - name: Test navigation, theme, Bonfire, HSS and secure updater
         working-directory: wholphin
         run: ./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --tests '*DragonUpdateTest' --tests '*HomeScreenSectionsTest' --tests '*DragonNavigationTest' --no-daemon
       - name: Build optimized DEV APK
@@ -196,4 +209,4 @@ jobs:
           gh release create "$tag" DragonTV-DEV.apk DragonTV-DEV.apk.sha256 DragonTV-DEV.cert-sha256 \
             --target "$GITHUB_SHA" --prerelease \
             --title "Dragon Stream 0.3.0-alpha01 (DEV)" \
-            --notes "Nouvelle identité Dragon Stream, thème bleu nuit et violet, navigation TV améliorée et sélecteur de profils harmonisé. Compatibilité des mises à jour Dragon TV conservée. APK universel DEV optimisé. Validation sur téléviseur à effectuer."
+            --notes "Nouvelle identité Dragon Stream : logo définitif, icônes Android, bannière TV et écran de démarrage. Thème bleu nuit et violet, navigation TV améliorée et sélecteur de profils harmonisé. Compatibilité des mises à jour Dragon TV conservée. APK universel DEV optimisé. Validation sur téléviseur à effectuer."
