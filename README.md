@@ -1,8 +1,17 @@
-# Dragon Stream 0.3.0-alpha01
+# Dragon Stream 0.4.0-alpha01
 
-**Statut : version de développement.** Dragon TV 0.2.0-alpha02 reste la version validée sur TV. Les ressources définitives Dragon Stream sont intégrées. Les identifiants techniques restent inchangés pour la compatibilité des mises à jour.
+**Statut : première étape de développement de la 0.4.0.** Dragon Stream 0.3.0-alpha01 a été testée et validée sur TV le 31 décembre 2026. La branche dev/0.4.0 valide les corrections sans publier une nouvelle APK signée. Watch Control et Watch Finder restent à intégrer avant la validation du lot 0.4.0.
 
 Application Android TV / Google TV dérivée de Wholphin. Base : [Wholphin v1.1.2](https://github.com/damontecres/Wholphin/tree/v1.1.2), commit `c530f5c5f6092880fb21ab29b4f300a74aa66b3b`. Licence GPL-2.0 : voir LICENSE et le dépôt source amont. Les noms, crédits et licences amont sont conservés dans le code. L'application a un identifiant indépendant (`fr.dragon.tv.debug` en debug, `fr.dragon.tv` en release).
+
+## Nouveautés 0.4.0-alpha01 (développement en cours)
+
+- Retour TV : Paramètres devient le dernier élément de la liste défilante, après les bibliothèques et les éléments « Plus ». Profil, Accueil et Recherche restent fixes ; les bibliothèques disposent d'une ligne visible supplémentaire.
+- Démarrage : le sélecteur Bonfire authentifié ne dépend plus de la liste publique Jellyfin, de la version serveur ou de Quick Connect. Les comptes publics sont chargés pour un serveur sans Bonfire, lorsqu'aucun compte Bonfire valide n'est enregistré ou lorsqu'on choisit un autre compte. La détection Bonfire, les PIN et la validation de la nouvelle identité restent obligatoires ; les erreurs de détection ne permettent pas un contournement.
+- Versions serveur : le contrôle informatif s'exécute après l'affichage du sélecteur ; Quick Connect est vérifié lorsqu'il est utile. Contrôle automatique des mises à jour après la sélection du profil et annulation à la sortie de l'activité. Suppression du préchauffage redondant des codecs au démarrage (initialisation déjà paresseuse dans le service de lecture). Aucun changement du moteur de lecture.
+- Diagnostic local : mesure du chargement complet du sélecteur, en plus des étapes de démarrage et profil déjà disponibles. Les gains effectifs restent à mesurer sur le téléviseur ; aucun temps chiffré n'est promis.
+- Tests de contrat de chargement, cas avec/sans Bonfire, session expirée et erreurs, vérification de l'ordre des entrées du menu. Les tests précédents sont conservés.
+- Watch Control et Watch Finder : intégrations prévues pour le lot 0.4.0, pas encore activées dans cette première étape. L'API HTTP de Watch Control est documentée ; le dépôt WatchFinder-Jellyfin est vide au moment du contrôle, donc il faut valider le contrat depuis les sources de la version réellement installée avant de générer un APK de test complet.
 
 ## Nouveautés 0.3.0-alpha01
 
@@ -13,7 +22,7 @@ Application Android TV / Google TV dérivée de Wholphin. Base : [Wholphin v1.1.
 - Les fonctionnalités HSS, Studio Collections et de lecture validées restent inchangées.
 - Tests de navigation, isolation des profils, contraste des couleurs, compatibilité du système de mise à jour et régressions antérieures. Le workflow dev/0.3.0 compile sans clé permanente et ne publie aucun APK ; publication sur main seulement après intégration et approbation des logos, matérialisée par branding/FINALIZED.md.
 - Identité visuelle définitive : icône Android, icône ronde, bannière Android TV 16:9, logo du sélecteur de profils et écran de chargement fourni. Aucun temps d'attente imposé pour afficher l'écran de démarrage. Les images du dossier `branding/android-res` sont vérifiées par empreinte SHA-256 et intégrées par `scripts/apply.sh`. Le visuel de bannière fourni est conservé sans texte ajouté ; cela reste à adapter si une distribution officielle Android TV est envisagée.
-- Les [tests du lot 0.3.0 avant intégration des logos](https://github.com/floxiby/DragonTV/actions/runs/52961012305) sont réussis. La CI finale vérifie aussi les dimensions et références des ressources d'identité ; la validation sur TV du rendu et de la navigation reste à effectuer.
+- Les [tests du lot 0.3.0 avant intégration des logos](https://github.com/floxiby/DragonTV/actions/runs/52961012305) sont réussis. La CI finale vérifie aussi les dimensions et références des ressources d'identité ; la [CI finale](https://github.com/floxiby/DragonTV/actions/runs/52971901321) est réussie et la version a été validée sur TV.
 
 ## Nouveautés 0.2.0-alpha02
 
@@ -112,8 +121,8 @@ Le workflow `.github/workflows/build.yml` reprend ces opérations sur un runner 
 - 0.1.0 : sélecteur Bonfire et expérience de base, lecture native, tests et stabilisation. Validée (alpha03).
 - 0.1.1 : signature permanente, mise à jour intégrée et diagnostic local. Validée (alpha01).
 - 0.2.0 : synchronisation Home Screen Sections et repli sur l'accueil natif ; Studio Collections / Collection Shuffle. Validée (alpha02).
-- 0.3.0 : identité Dragon Stream et navigation améliorée. Ressources définitives intégrées, tests et validation TV avant validation du lot.
-- 0.4.0 : Watch Control / Watch Finder.
+- 0.3.0 : identité Dragon Stream et navigation améliorée. Validée (alpha01).
+- 0.4.0 : Watch Control / Watch Finder ; démarrage plus rapide et Paramètres en dernier. Corrections en développement, intégrations encore à réaliser.
 - 0.5.0 : Media Support.
 - 0.6.0 : optimisation, accessibilité et personnalisation.
 - 1.0.0 : release stable.

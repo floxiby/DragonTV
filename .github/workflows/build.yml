@@ -1,7 +1,7 @@
 name: Build Dragon Stream alpha
 on:
   push:
-    branches: [main, 'dev/0.3.0']
+    branches: [main, 'dev/0.4.0']
   workflow_dispatch:
 permissions:
   contents: read
@@ -77,6 +77,16 @@ jobs:
           assert not (root/"drawable/dragon_tv_banner.xml").exists()
           print("Final brand resources: OK")
           PY
+      - name: Verify the settings entry follows all libraries
+        run: |
+          python3 - <<'PYTEST'
+          from pathlib import Path
+          s = Path("wholphin/app/src/main/java/com/github/damontecres/wholphin/ui/nav/NavDrawer.kt").read_text()
+          rail = s[s.index("fun NavDrawer("):s.index("fun NavigationDrawerScope.ProfileIcon(")]
+          assert rail.count("stringResource(R.string.settings)") == 1
+          assert rail.index("LazyColumn(") < rail.index("itemsIndexed(serviceState.items") < rail.index("itemsIndexed(serviceState.moreItems") < rail.index('item(key = "dragon-settings")') < rail.index("stringResource(R.string.settings)")
+          print("Settings is the last scrolling entry, after expanded libraries")
+          PYTEST
       - name: Check signing configuration
         if: github.ref == 'refs/heads/main'
         id: signing
@@ -96,9 +106,9 @@ jobs:
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Test navigation, theme, Bonfire, HSS and secure updater
+      - name: Test startup, navigation, theme, Bonfire, HSS and secure updater
         working-directory: wholphin
-        run: ./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --tests '*DragonUpdateTest' --tests '*HomeScreenSectionsTest' --tests '*DragonNavigationTest' --no-daemon
+        run: ./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --tests '*DragonUpdateTest' --tests '*HomeScreenSectionsTest' --tests '*DragonNavigationTest' --tests '*DragonStartupTest' --no-daemon
       - name: Build optimized DEV APK
         working-directory: wholphin
         env:
@@ -117,12 +127,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          apk=wholphin/app/build/outputs/apk/default/debug/DragonTV-default-debug-0.3.0-alpha01-7.apk
+          apk=wholphin/app/build/outputs/apk/default/debug/DragonTV-default-debug-0.4.0-alpha01-8.apk
           aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
           "$aapt" dump badging "$apk" > apk-badging.txt
           grep -F "package: name='fr.dragon.tv.debug'" apk-badging.txt
-          grep -F "versionCode='7'" apk-badging.txt
-          grep -F "versionName='0.3.0-alpha01'" apk-badging.txt
+          grep -F "versionCode='8'" apk-badging.txt
+          grep -F "versionName='0.4.0-alpha01'" apk-badging.txt
           grep -F "application-label:'Dragon Stream (DEV)'" apk-badging.txt
           grep -F "leanback-launchable-activity:" apk-badging.txt
           if grep -F "application-debuggable" apk-badging.txt; then
@@ -156,7 +166,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: DragonTV-0.3.0-alpha01-validation
+          name: DragonTV-0.4.0-alpha01-validation
           path: |
             wholphin/app/build/test-results/testDefaultDebugUnitTest/
             wholphin/app/build/outputs/mapping/defaultDebug/mapping.txt
@@ -166,9 +176,9 @@ jobs:
         if: steps.signing.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: DragonTV-0.3.0-alpha01-signed
+          name: DragonTV-0.4.0-alpha01-signed
           path: |
-            wholphin/app/build/outputs/apk/default/debug/DragonTV-default-debug-0.3.0-alpha01-7.apk
+            wholphin/app/build/outputs/apk/default/debug/DragonTV-default-debug-0.4.0-alpha01-8.apk
             DragonTV-DEV.cert-sha256
           if-no-files-found: error
 
@@ -183,7 +193,7 @@ jobs:
       - name: Retrieve tested signed APK
         uses: actions/download-artifact@v4
         with:
-          name: DragonTV-0.3.0-alpha01-signed
+          name: DragonTV-0.4.0-alpha01-signed
           path: apks
       - name: Publish universal APK as prerelease
         env:
@@ -193,8 +203,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag=v0.3.0-alpha01
-          mapfile -t apks < <(find apks -type f -name 'DragonTV-default-debug-0.3.0-alpha01-7.apk')
+          tag=v0.4.0-alpha01
+          mapfile -t apks < <(find apks -type f -name 'DragonTV-default-debug-0.4.0-alpha01-8.apk')
           mapfile -t certs < <(find apks -type f -name 'DragonTV-DEV.cert-sha256')
           test "${#apks[@]}" -eq 1
           test "${#certs[@]}" -eq 1
@@ -208,5 +218,5 @@ jobs:
           fi
           gh release create "$tag" DragonTV-DEV.apk DragonTV-DEV.apk.sha256 DragonTV-DEV.cert-sha256 \
             --target "$GITHUB_SHA" --prerelease \
-            --title "Dragon Stream 0.3.0-alpha01 (DEV)" \
-            --notes "Nouvelle identité Dragon Stream : logo définitif, icônes Android, bannière TV et écran de démarrage. Thème bleu nuit et violet, navigation TV améliorée et sélecteur de profils harmonisé. Compatibilité des mises à jour Dragon TV conservée. APK universel DEV optimisé. Validation sur téléviseur à effectuer."
+            --title "Dragon Stream 0.4.0-alpha01 (DEV)" \
+            --notes "Optimisation du démarrage : profils Bonfire prioritaires, vérifications secondaires différées. Paramètres après toutes les bibliothèques. Identité visuelle et mise à jour permanente conservées. APK universel DEV optimisé. Validation sur téléviseur à effectuer."
