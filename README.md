@@ -1,8 +1,18 @@
-# Dragon TV 0.2.0-alpha02
+# Dragon Stream 0.3.0-alpha01 (préparation)
 
-**Statut : version de développement 0.2.0-alpha02 validée sur une TV par le testeur.** La 0.2.0 synchronise l'accueil natif avec Home Screen Sections.
+**Statut : développement sur `dev/0.3.0`, pas encore distribuable.** Dragon TV 0.2.0-alpha02 reste la version validée sur TV. Logo et bannière définitifs en attente. Le dépôt et les identifiants techniques restent inchangés pour la compatibilité des mises à jour.
 
 Application Android TV / Google TV dérivée de Wholphin. Base : [Wholphin v1.1.2](https://github.com/damontecres/Wholphin/tree/v1.1.2), commit `c530f5c5f6092880fb21ab29b4f300a74aa66b3b`. Licence GPL-2.0 : voir LICENSE et le dépôt source amont. Les noms, crédits et licences amont sont conservés dans le code. L'application a un identifiant indépendant (`fr.dragon.tv.debug` en debug, `fr.dragon.tv` en release).
+
+## Nouveautés 0.3.0-alpha01 (en préparation)
+
+- Nouveau nom visible : Dragon Stream (DEV pour le canal de développement), sans modification de l'identifiant Android, du certificat, du dossier de données, du dépôt GitHub ni des noms techniques des assets GitHub. Les installations Dragon TV existantes continueront à recevoir les mises à jour.
+- Thème par défaut bleu nuit, violet et bleu clair. La valeur de préférence historique PURPLE est conservée ; les autres thèmes et réglages par profil sont inchangés.
+- Menu latéral : profil, accueil, recherche et paramètres toujours visibles ; seules les bibliothèques défilent. Contraste renforcé et navigation par clés stables. La liste des bibliothèques est filtrée par couple serveur/profil et ne conserve pas les entrées d'un autre profil.
+- Sélection des profils Bonfire : cartes régulières, focus lisible, avatar centré, indication du profil actif et du PIN. Le choix du profil, le PIN, la connexion et les routes Jellyfin ne changent pas.
+- Les fonctionnalités HSS, Studio Collections et de lecture validées restent inchangées.
+- Tests de navigation, isolation des profils, contraste des couleurs, compatibilité du système de mise à jour et régressions antérieures. Le workflow dev/0.3.0 compile sans clé permanente et ne publie aucun APK ; publication sur main seulement après intégration et approbation des logos, matérialisée par branding/FINALIZED.md.
+- Restent à intégrer : identifiants visuels définitifs (icône, bannière et éventuels écrans d'accueil), puis validation complète sur TV.
 
 ## Nouveautés 0.2.0-alpha02
 
@@ -67,7 +77,7 @@ Sur Linux, avec Git, Java 21 et SDK Android (consulter le catalogue `gradle/libs
 ```bash
 bash scripts/apply.sh
 cd wholphin
-./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --tests '*DragonUpdateTest' --tests '*HomeScreenSectionsTest' --no-daemon
+./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --tests '*DragonUpdateTest' --tests '*HomeScreenSectionsTest' --tests '*DragonNavigationTest' --no-daemon
 ./gradlew :app:assembleDefaultDebug --no-daemon
 ```
 
@@ -101,7 +111,7 @@ Le workflow `.github/workflows/build.yml` reprend ces opérations sur un runner 
 - 0.1.0 : sélecteur Bonfire et expérience de base, lecture native, tests et stabilisation. Validée (alpha03).
 - 0.1.1 : signature permanente, mise à jour intégrée et diagnostic local. Validée (alpha01).
 - 0.2.0 : synchronisation Home Screen Sections et repli sur l'accueil natif ; Studio Collections / Collection Shuffle. Validée (alpha02).
-- 0.3.0 : peau graphique et navigation améliorées.
+- 0.3.0 : identité Dragon Stream et navigation améliorée. En développement, logos définitifs en attente.
 - 0.4.0 : Watch Control / Watch Finder.
 - 0.5.0 : Media Support.
 - 0.6.0 : optimisation, accessibilité et personnalisation.

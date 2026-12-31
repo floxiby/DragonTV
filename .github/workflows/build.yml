@@ -1,7 +1,7 @@
-name: Build Dragon TV alpha
+name: Build Dragon Stream alpha
 on:
   push:
-    branches: [main]
+    branches: [main, 'dev/0.3.0']
   workflow_dispatch:
 permissions:
   contents: read
@@ -39,11 +39,33 @@ jobs:
               "search_and_download": "Rechercher et télécharger",
           }.items():
               assert root.find(f".//string[@name='{key}']").text == expected, key
-          print("French labels: OK")
+          assert ET.parse("wholphin/app/src/main/res/values/strings.xml").find(".//string[@name='app_name']").text == "Dragon Stream"
+          assert ET.parse("wholphin/app/src/debug/res/values/strings.xml").find(".//string[@name='app_name']").text == "Dragon Stream (DEV)"
+          assert root.find(".//string[@name='app_name']") is None
+          print("French labels and app name: OK")
           PY
       - name: Install Android toolchain
         uses: ./wholphin/.github/actions/setup
+      - name: Require finalized logos before release
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s branding/FINALIZED.md || { echo "::error::Final logo and TV banner have not yet been approved and integrated."; exit 1; }
+          for kind in launcher banner; do
+            path="wholphin/app/src/main/res/drawable/dragon_tv_${kind}.xml"
+            if [[ -f "$path" ]]; then
+              old_launcher=1d6646391fae78898ba83a19ea7c56e84edd9e70
+              old_banner=a0a731218e050f62648dbc165c9e1465b6c770f5
+              old="old_${kind}"
+              if [[ "$(git hash-object "$path")" == "${!old}" ]] && grep -Fq "@drawable/dragon_tv_${kind}" wholphin/app/src/main/AndroidManifest.xml; then
+                echo "::error::The original Dragon TV $kind image is still in use."
+                exit 1
+              fi
+            fi
+          done
       - name: Check signing configuration
+        if: github.ref == 'refs/heads/main'
         id: signing
         env:
           SIGNING_KEY: ${{ secrets.DRAGON_SIGNING_KEY }}
@@ -63,13 +85,13 @@ jobs:
           fi
       - name: Test Bonfire, Home Screen Sections and secure updater
         working-directory: wholphin
-        run: ./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --tests '*DragonUpdateTest' --tests '*HomeScreenSectionsTest' --no-daemon
+        run: ./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --tests '*DragonUpdateTest' --tests '*HomeScreenSectionsTest' --tests '*DragonNavigationTest' --no-daemon
       - name: Build optimized DEV APK
         working-directory: wholphin
         env:
-          SIGNING_KEY: ${{ secrets.DRAGON_SIGNING_KEY }}
-          KEY_PASSWORD: ${{ secrets.DRAGON_SIGNING_PASSWORD }}
-          KEY_STORE_PASSWORD: ${{ secrets.DRAGON_SIGNING_PASSWORD }}
+          SIGNING_KEY: ${{ steps.signing.outputs.ready == 'true' && secrets.DRAGON_SIGNING_KEY || '' }}
+          KEY_PASSWORD: ${{ steps.signing.outputs.ready == 'true' && secrets.DRAGON_SIGNING_PASSWORD || '' }}
+          KEY_STORE_PASSWORD: ${{ steps.signing.outputs.ready == 'true' && secrets.DRAGON_SIGNING_PASSWORD || '' }}
           KEY_ALIAS: ${{ steps.signing.outputs.ready == 'true' && 'dragon-tv-dev' || '' }}
         run: ./gradlew :app:assembleDefaultDebug --no-daemon --no-configuration-cache --no-build-cache
       - name: Remove temporary private keystore
@@ -82,13 +104,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          apk=wholphin/app/build/outputs/apk/default/debug/DragonTV-default-debug-0.2.0-alpha02-6.apk
+          apk=wholphin/app/build/outputs/apk/default/debug/DragonTV-default-debug-0.3.0-alpha01-7.apk
           aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
           "$aapt" dump badging "$apk" > apk-badging.txt
           grep -F "package: name='fr.dragon.tv.debug'" apk-badging.txt
-          grep -F "versionCode='6'" apk-badging.txt
-          grep -F "versionName='0.2.0-alpha02'" apk-badging.txt
-          grep -F "application-label:'Dragon TV (DEV)'" apk-badging.txt
+          grep -F "versionCode='7'" apk-badging.txt
+          grep -F "versionName='0.3.0-alpha01'" apk-badging.txt
+          grep -F "application-label:'Dragon Stream (DEV)'" apk-badging.txt
           grep -F "leanback-launchable-activity:" apk-badging.txt
           if grep -F "application-debuggable" apk-badging.txt; then
             echo "DEV APK must be non-debuggable" >&2
@@ -121,7 +143,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: DragonTV-0.2.0-alpha02-validation
+          name: DragonTV-0.3.0-alpha01-validation
           path: |
             wholphin/app/build/test-results/testDefaultDebugUnitTest/
             wholphin/app/build/outputs/mapping/defaultDebug/mapping.txt
@@ -131,9 +153,9 @@ jobs:
         if: steps.signing.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: DragonTV-0.2.0-alpha02-signed
+          name: DragonTV-0.3.0-alpha01-signed
           path: |
-            wholphin/app/build/outputs/apk/default/debug/DragonTV-default-debug-0.2.0-alpha02-6.apk
+            wholphin/app/build/outputs/apk/default/debug/DragonTV-default-debug-0.3.0-alpha01-7.apk
             DragonTV-DEV.cert-sha256
           if-no-files-found: error
 
@@ -148,7 +170,7 @@ jobs:
       - name: Retrieve tested signed APK
         uses: actions/download-artifact@v4
         with:
-          name: DragonTV-0.2.0-alpha02-signed
+          name: DragonTV-0.3.0-alpha01-signed
           path: apks
       - name: Publish universal APK as prerelease
         env:
@@ -158,8 +180,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag=v0.2.0-alpha02
-          mapfile -t apks < <(find apks -type f -name 'DragonTV-default-debug-0.2.0-alpha02-6.apk')
+          tag=v0.3.0-alpha01
+          mapfile -t apks < <(find apks -type f -name 'DragonTV-default-debug-0.3.0-alpha01-7.apk')
           mapfile -t certs < <(find apks -type f -name 'DragonTV-DEV.cert-sha256')
           test "${#apks[@]}" -eq 1
           test "${#certs[@]}" -eq 1
@@ -173,5 +195,5 @@ jobs:
           fi
           gh release create "$tag" DragonTV-DEV.apk DragonTV-DEV.apk.sha256 DragonTV-DEV.cert-sha256 \
             --target "$GITHUB_SHA" --prerelease \
-            --title "Dragon TV 0.2.0-alpha02 (DEV)" \
-            --notes "Correction des logos Studio Collections : proportions d’origine, centrage et marges intérieures. Correction de trois libellés français affichant une entité HTML littérale. Mise à jour signée sans désinstallation. APK universel DEV optimisé. Validation visuelle sur téléviseur à effectuer."
+            --title "Dragon Stream 0.3.0-alpha01 (DEV)" \
+            --notes "Nouvelle identité Dragon Stream, thème bleu nuit et violet, navigation TV améliorée et sélecteur de profils harmonisé. Compatibilité des mises à jour Dragon TV conservée. APK universel DEV optimisé. Validation sur téléviseur à effectuer."

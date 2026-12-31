@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index 8e8b259fa9d825454128dae3d811b95c43dd15e8..aab95b649fd2b6315ce444e90328d4d2f920b0ed 100644
+index 8e8b259fa9d825454128dae3d811b95c43dd15e8..a9032dc21289e219d3f470750014b09abe4b7088 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -72,11 +72,11 @@ configure<ApplicationExtension> {
@@ -12,8 +12,8 @@ index 8e8b259fa9d825454128dae3d811b95c43dd15e8..aab95b649fd2b6315ce444e90328d4d2
          targetSdk = libs.versions.targetSdk.getInt()
 -        versionCode = gitTags.trim().lines().size
 -        versionName = gitDescribe.trim().removePrefix("v").ifBlank { "0.0.0" }
-+        versionCode = 6
-+        versionName = "0.2.0-alpha02"
++        versionCode = 7
++        versionName = "0.3.0-alpha01"
          testInstrumentationRunner = "com.github.damontecres.wholphin.test.WholphinTestRunner"
  
          buildConfigField("long", "BUILD_TIME", System.currentTimeMillis().toString())
@@ -57,14 +57,14 @@ index 8e8b259fa9d825454128dae3d811b95c43dd15e8..aab95b649fd2b6315ce444e90328d4d2
              }
      }
 diff --git a/app/src/debug/res/values/strings.xml b/app/src/debug/res/values/strings.xml
-index 606329c91c18c9e8ac89be0f27beef6189f27184..6ada8030d2d84af014353d77668a80ae2dc76c22 100644
+index 606329c91c18c9e8ac89be0f27beef6189f27184..fc14f86047549cbce2093250168f4324d88f2fb3 100644
 --- a/app/src/debug/res/values/strings.xml
 +++ b/app/src/debug/res/values/strings.xml
 @@ -1,4 +1,4 @@
  <?xml version="1.0" encoding="utf-8"?>
  <resources>
 -    <string name="app_name" translatable="false">Wholphin (Debug)</string>
-+    <string name="app_name" translatable="false">Dragon TV (DEV)</string>
++    <string name="app_name" translatable="false">Dragon Stream (DEV)</string>
  </resources>
 diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
 index aad5c5b505c88f37436137f1b2ed78e61f239cc8..e65892289402ff9271ace70df1a460790b291b99 100644
@@ -99,7 +99,7 @@ index aad5c5b505c88f37436137f1b2ed78e61f239cc8..e65892289402ff9271ace70df1a46079
  
          <provider
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/MainActivity.kt b/app/src/main/java/com/github/damontecres/wholphin/MainActivity.kt
-index c9eb61ebacb9953f5aee7aa37c4edf5373db01f0..35076b75e0ce2e672bd5f7d510ced6fb861b858c 100644
+index c9eb61ebacb9953f5aee7aa37c4edf5373db01f0..1d84e13d071c7180adfbd8f1819aad86c97d1184 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/MainActivity.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/MainActivity.kt
 @@ -31,6 +31,7 @@ import androidx.navigation3.runtime.NavBackStack
@@ -137,7 +137,7 @@ index c9eb61ebacb9953f5aee7aa37c4edf5373db01f0..35076b75e0ce2e672bd5f7d510ced6fb
 -                        Timber.e(ex, "Error parsing intent")
 -                    }
 -
-+                    // Dragon TV: never restore media via a launcher/deep-link intent before profile selection.
++                    // Dragon Stream: never restore media via a launcher/deep-link intent before profile selection.
                      try {
                          handleAppStart()
                      } catch (ex: Exception) {
@@ -149,6 +149,15 @@ index c9eb61ebacb9953f5aee7aa37c4edf5373db01f0..35076b75e0ce2e672bd5f7d510ced6fb
                      }
                  }
              }
+@@ -543,7 +541,7 @@ class MainActivityViewModel
+                 showToast(
+                     context,
+                     context.getString(
+-                        R.string.updated_toast,
++                        R.string.dragon_updated_toast,
+                         appUpgradeHandler.currentVersion.toString(),
+                     ),
+                 )
 @@ -557,25 +555,14 @@ class MainActivityViewModel
           */
          @VisibleForTesting
@@ -451,12 +460,13 @@ index 0000000000000000000000000000000000000000..8b39396e8fd5cac9af81a196fa6f6fbc
 +}
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/BonfireProfilePicker.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/BonfireProfilePicker.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..a6f8cdd5b762871f4b53143c2d416bddb519a59d
+index 0000000000000000000000000000000000000000..d1d42943f030fbffa60439c90f03352a836e7a35
 --- /dev/null
 +++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/BonfireProfilePicker.kt
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,240 @@
 +package com.github.damontecres.wholphin.dragon
 +
++import androidx.compose.foundation.BorderStroke
 +import androidx.compose.foundation.background
 +import androidx.compose.foundation.layout.Arrangement
 +import androidx.compose.foundation.layout.Box
@@ -464,12 +474,14 @@ index 0000000000000000000000000000000000000000..a6f8cdd5b762871f4b53143c2d416bdd
 +import androidx.compose.foundation.layout.PaddingValues
 +import androidx.compose.foundation.layout.Row
 +import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
 +import androidx.compose.foundation.layout.padding
 +import androidx.compose.foundation.layout.size
 +import androidx.compose.foundation.layout.width
 +import androidx.compose.foundation.lazy.LazyRow
 +import androidx.compose.foundation.lazy.itemsIndexed
 +import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.foundation.shape.RoundedCornerShape
 +import androidx.compose.runtime.Composable
 +import androidx.compose.runtime.DisposableEffect
 +import androidx.compose.runtime.LaunchedEffect
@@ -487,8 +499,12 @@ index 0000000000000000000000000000000000000000..a6f8cdd5b762871f4b53143c2d416bdd
 +import androidx.compose.ui.platform.LocalContext
 +import androidx.compose.ui.res.stringResource
 +import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.text.style.TextAlign
 +import androidx.compose.ui.unit.dp
++import androidx.tv.material3.Border
 +import androidx.tv.material3.Button
++import androidx.tv.material3.ClickableSurfaceDefaults
++import androidx.tv.material3.Surface
 +import androidx.tv.material3.MaterialTheme
 +import androidx.tv.material3.Text
 +import coil3.ImageLoader
@@ -498,10 +514,12 @@ index 0000000000000000000000000000000000000000..a6f8cdd5b762871f4b53143c2d416bdd
 +import com.github.damontecres.wholphin.R
 +import com.github.damontecres.wholphin.ui.components.BasicDialog
 +import com.github.damontecres.wholphin.ui.tryRequestFocus
++import java.util.UUID
 +
 +@Composable
 +fun BonfireProfilePicker(
 +    profiles: List<BonfireProfile>,
++    currentUserId: UUID?,
 +    avatarUrls: (BonfireProfile) -> List<String>,
 +    busy: Boolean,
 +    error: Int?,
@@ -533,21 +551,36 @@ index 0000000000000000000000000000000000000000..a6f8cdd5b762871f4b53143c2d416bdd
 +        verticalArrangement = Arrangement.spacedBy(14.dp),
 +    ) {
 +        LazyRow(
-+            horizontalArrangement = Arrangement.spacedBy(16.dp),
-+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
++            horizontalArrangement = Arrangement.spacedBy(18.dp),
++            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
 +        ) {
 +            itemsIndexed(profiles, key = { _, profile -> profile.profileUserId }) { index, profile ->
-+                Button(
++                val shape = RoundedCornerShape(16.dp)
++                Surface(
 +                    onClick = {
 +                        if (profile.requiresPin) selected = profile else onSelect(profile, null)
 +                    },
 +                    enabled = !busy,
 +                    modifier = if (index == 0) Modifier.focusRequester(first) else Modifier,
++                    shape = ClickableSurfaceDefaults.shape(shape = shape),
++                    colors = ClickableSurfaceDefaults.colors(
++                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
++                        contentColor = MaterialTheme.colorScheme.onSurface,
++                        focusedContainerColor = MaterialTheme.colorScheme.primaryContainer,
++                        focusedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
++                    ),
++                    border = ClickableSurfaceDefaults.border(
++                        focusedBorder = Border(
++                            border = BorderStroke(2.dp, MaterialTheme.colorScheme.border),
++                            shape = shape,
++                        ),
++                    ),
++                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
 +                ) {
 +                    Column(
 +                        horizontalAlignment = Alignment.CenterHorizontally,
-+                        verticalArrangement = Arrangement.spacedBy(6.dp),
-+                        modifier = Modifier.width(104.dp).padding(vertical = 8.dp),
++                        verticalArrangement = Arrangement.spacedBy(8.dp),
++                        modifier = Modifier.width(132.dp).padding(horizontal = 10.dp, vertical = 12.dp),
 +                    ) {
 +                        val avatarColor = remember(profile.avatarColor) {
 +                            runCatching { Color(android.graphics.Color.parseColor(profile.avatarColor ?: "#805487")) }
@@ -556,7 +589,7 @@ index 0000000000000000000000000000000000000000..a6f8cdd5b762871f4b53143c2d416bdd
 +                        val urls = remember(profile, avatarUrls) { avatarUrls(profile) }
 +                        var imageIndex by remember(urls) { mutableStateOf(0) }
 +                        Box(
-+                            modifier = Modifier.size(82.dp).clip(CircleShape).background(avatarColor),
++                            modifier = Modifier.size(94.dp).clip(CircleShape).background(avatarColor),
 +                            contentAlignment = Alignment.Center,
 +                        ) {
 +                            Text(
@@ -577,13 +610,36 @@ index 0000000000000000000000000000000000000000..a6f8cdd5b762871f4b53143c2d416bdd
 +                                )
 +                            }
 +                        }
-+                        Text(profile.profileName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-+                        if (profile.requiresPin) Text(stringResource(R.string.dragon_pin_required), style = MaterialTheme.typography.labelSmall)
++                        Text(
++                            profile.profileName,
++                            modifier = Modifier.fillMaxWidth(),
++                            textAlign = TextAlign.Center,
++                            maxLines = 1,
++                            overflow = TextOverflow.Ellipsis,
++                            style = MaterialTheme.typography.titleSmall,
++                        )
++                        // Reserve the same two-line status area for every profile, so the D-pad
++                        // focus does not jump vertically on PIN-protected cards.
++                        Column(
++                            modifier = Modifier.fillMaxWidth().height(36.dp),
++                            horizontalAlignment = Alignment.CenterHorizontally,
++                        ) {
++                            if (profile.id == currentUserId) {
++                                Text(stringResource(R.string.dragon_current_profile),
++                                    style = MaterialTheme.typography.labelSmall, maxLines = 1)
++                            }
++                            if (profile.requiresPin) {
++                                Text(stringResource(R.string.dragon_pin_required),
++                                    style = MaterialTheme.typography.labelSmall, maxLines = 1)
++                            }
++                        }
 +                    }
 +                }
 +            }
 +        }
-+        LaunchedEffect(profiles) { if (profiles.isNotEmpty()) first.tryRequestFocus() }
++        LaunchedEffect(profiles.firstOrNull()?.profileUserId) {
++            if (profiles.isNotEmpty()) first.tryRequestFocus()
++        }
 +        if (busy) Text(stringResource(R.string.dragon_switching))
 +        if (error != null) Text(stringResource(error), color = MaterialTheme.colorScheme.error)
 +        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -1135,7 +1191,7 @@ index 68653272bc14f3e3a174697814d4992fcbb61dcc..5a48444a0d4cae7326570e46a12199d1
                  ),
              )
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/services/AppUpgradeHandler.kt b/app/src/main/java/com/github/damontecres/wholphin/services/AppUpgradeHandler.kt
-index 17312378d3227faacc9f02ecc1fb7f7a9903d580..1c07f38ee7cfafeefbd4ae1bfb5b4368e6db53ab 100644
+index 17312378d3227faacc9f02ecc1fb7f7a9903d580..24c21a78aaedb600773dc1f294a50df6f0037db6 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/services/AppUpgradeHandler.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/services/AppUpgradeHandler.kt
 @@ -110,11 +110,10 @@ class AppUpgradeHandler
@@ -1147,15 +1203,71 @@ index 17312378d3227faacc9f02ecc1fb7f7a9903d580..1c07f38ee7cfafeefbd4ae1bfb5b4368
 -                    Version.fromString(newVersion),
 -                    appPreferences,
 -                )
-+                // Dragon TV is a separate application based on Wholphin 1.1.2.
++                // Dragon Stream is a separate application based on Wholphin 1.1.2.
 +                // Its 0.x display versions do not represent old Wholphin database states.
 +                // Replaying the legacy migrations would overwrite existing user preferences.
 +                // Future Dragon-specific migrations must be keyed by versionCode.
              } catch (ex: Exception) {
                  Timber.e(ex, "Exception during app upgrade")
              }
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/services/NavDrawerService.kt b/app/src/main/java/com/github/damontecres/wholphin/services/NavDrawerService.kt
+index ea45cd75cfbff41d50e5c1a508f5c265a7762566..66bf2e9c1c3c764a2fc06b8a5a06d3004e14215b 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/services/NavDrawerService.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/services/NavDrawerService.kt
+@@ -20,6 +20,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
+ import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.delay
++import kotlinx.coroutines.currentCoroutineContext
++import kotlinx.coroutines.ensureActive
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.StateFlow
+ import kotlinx.coroutines.flow.collectLatest
+@@ -73,6 +75,8 @@ class NavDrawerService
+                 )
+                 try {
+                     if (user != null && userDto != null && user.id == userDto.id) {
++                        // Never leave the previous profile's library list visible during a switch.
++                        _state.update { it.forUser(user.serverId, user.id) }
+                         updateNavDrawer(user, userDto, discoverActive)
+                     } else {
+                         _state.update { NavDrawerItemState() }
+@@ -242,11 +246,18 @@ class NavDrawerService
+                     }
+                 }
+ 
++            currentCoroutineContext().ensureActive()
++            val active = serverRepository.current.value?.user
++            if (active == null || active.id != user.id || active.serverId != user.serverId ||
++                active.accessToken != user.accessToken
++            ) return
+             _state.update {
+                 it.copy(
+                     items = items,
+                     moreItems = moreItems,
+                     allLibraries = allLibraries,
++                    ownerServerId = user.serverId,
++                    ownerUserId = user.id,
+                 )
+             }
+         }
+@@ -258,6 +269,13 @@ data class NavDrawerItemState(
+     val nowPlayingEnabled: Boolean = false,
+     val nowPlayingTitle: String? = null,
+     val allLibraries: List<Library> = emptyList(),
+-)
++    val ownerServerId: UUID? = null,
++    val ownerUserId: UUID? = null,
++) {
++    /** Hide the old data immediately, even before the asynchronous refresh has started. */
++    fun forUser(serverId: UUID, userId: UUID): NavDrawerItemState =
++        if (ownerServerId == serverId && ownerUserId == userId) this
++        else NavDrawerItemState(ownerServerId = serverId, ownerUserId = userId)
++}
+ 
+ val UserDto.tvAccess: Boolean get() = policy?.enableLiveTvAccess == true
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/services/UpdateChecker.kt b/app/src/main/java/com/github/damontecres/wholphin/services/UpdateChecker.kt
-index a00de8e4df246b9f31032d3ec3ba2235f92d7327..9352658a03583358161546deda8f8b9741a0d0b6 100644
+index a00de8e4df246b9f31032d3ec3ba2235f92d7327..018518590248efbba0b69daccb53c8e41fb43b69 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/services/UpdateChecker.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/services/UpdateChecker.kt
 @@ -1,21 +1,19 @@
@@ -1183,7 +1295,7 @@ index a00de8e4df246b9f31032d3ec3ba2235f92d7327..9352658a03583358161546deda8f8b97
  import com.github.damontecres.wholphin.R
  import com.github.damontecres.wholphin.services.UpdateChecker.Companion.ASSET_NAME
  import com.github.damontecres.wholphin.services.hilt.StandardOkHttpClient
-@@ -24,337 +22,258 @@ import com.github.damontecres.wholphin.ui.showToast
+@@ -24,337 +22,259 @@ import com.github.damontecres.wholphin.ui.showToast
  import com.github.damontecres.wholphin.util.Version
  import com.github.damontecres.wholphin.util.WholphinDispatchers
  import dagger.hilt.android.qualifiers.ApplicationContext
@@ -1350,7 +1462,8 @@ index a00de8e4df246b9f31032d3ec3ba2235f92d7327..9352658a03583358161546deda8f8b97
 +            installedSigners == setOf(publishedSigner) && archiveSigners == installedSigners
 +}
 +
-+/** Dragon TV's own update channel. Never uses the legacy, editable Wholphin update URL. */
++/** Dragon Stream's own update channel. Keep the legacy DragonTV repository and asset names
++ * so installed 0.1/0.2 versions can discover the renamed application. */
 +@Singleton
 +class UpdateChecker @Inject constructor(
 +    @param:ApplicationContext private val context: Context,
@@ -1736,7 +1849,7 @@ index a00de8e4df246b9f31032d3ec3ba2235f92d7327..9352658a03583358161546deda8f8b97
  @Serializable
  data class Release(
      val version: Version,
-@@ -362,6 +281,9 @@ data class Release(
+@@ -362,6 +282,9 @@ data class Release(
      val publishedAt: String?,
      val body: String?,
      val notes: List<String>,
@@ -2190,6 +2303,657 @@ index d02ba9073c7598d55f4a7e95e94217708ec95abc..0fa7620949d0daf1427d5d7bbbeb67a7
  ) {
      companion object {
          val EMPTY =
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/nav/ApplicationContent.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/nav/ApplicationContent.kt
+index 0cf426226beef5aae9d93b5f50d7055cb6010dba..7fe6ce6538e79c2ac8d199c685cedbc6ba3f2835 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/ui/nav/ApplicationContent.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/ui/nav/ApplicationContent.kt
+@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.lazy.rememberLazyListState
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.key
+ import androidx.compose.ui.Modifier
+ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+ import androidx.lifecycle.ViewModel
+@@ -65,7 +66,7 @@ fun ApplicationContent(
+             enableTopScrim = enableTopScrim,
+             viewModel = viewModel,
+         )
+-        val navDrawerListState = rememberLazyListState()
++        val navDrawerListState = key(server.id, user.id) { rememberLazyListState() }
+         NavDisplay(
+             backStack = navigationManager.backStack,
+             onBack = { navigationManager.goBack() },
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/nav/NavDrawer.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/nav/NavDrawer.kt
+index 100b6cafb1cc252ceca65dbd4604b78a47aca377..8d41f841d2f7b347216cd31426fbe04cf8341539 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/ui/nav/NavDrawer.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/ui/nav/NavDrawer.kt
+@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateIntOffsetAsState
+ import androidx.compose.animation.core.spring
+ import androidx.compose.animation.expandVertically
+ import androidx.compose.animation.shrinkVertically
++import androidx.compose.foundation.background
+ import androidx.compose.foundation.focusGroup
+ import androidx.compose.foundation.interaction.MutableInteractionSource
+ import androidx.compose.foundation.interaction.collectIsFocusedAsState
+@@ -36,7 +37,6 @@ import androidx.compose.runtime.ReadOnlyComposable
+ import androidx.compose.runtime.collectAsState
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.remember
+-import androidx.compose.runtime.rememberCoroutineScope
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.focus.FocusDirection
+@@ -70,10 +70,10 @@ import androidx.tv.material3.Text
+ import com.github.damontecres.wholphin.R
+ import com.github.damontecres.wholphin.data.model.JellyfinServer
+ import com.github.damontecres.wholphin.data.model.JellyfinUser
+-import com.github.damontecres.wholphin.preferences.AppThemeColors
+ import com.github.damontecres.wholphin.preferences.UserPreferences
+ import com.github.damontecres.wholphin.services.BackdropService
+ import com.github.damontecres.wholphin.services.MusicService
++import com.github.damontecres.wholphin.services.NavDrawerItemState
+ import com.github.damontecres.wholphin.services.NavDrawerService
+ import com.github.damontecres.wholphin.services.NavigationManager
+ import com.github.damontecres.wholphin.services.SetupDestination
+@@ -85,8 +85,6 @@ import com.github.damontecres.wholphin.ui.ifElse
+ import com.github.damontecres.wholphin.ui.launchDefault
+ import com.github.damontecres.wholphin.ui.preferences.PreferenceScreenOption
+ import com.github.damontecres.wholphin.ui.setup.UserIconCardImage
+-import com.github.damontecres.wholphin.ui.spacedByWithFooter
+-import com.github.damontecres.wholphin.ui.theme.LocalTheme
+ import com.github.damontecres.wholphin.ui.toServerString
+ import com.github.damontecres.wholphin.ui.tryRequestFocus
+ import dagger.hilt.android.lifecycle.HiltViewModel
+@@ -96,7 +94,6 @@ import kotlinx.coroutines.flow.update
+ import org.jellyfin.sdk.api.client.ApiClient
+ import org.jellyfin.sdk.api.client.extensions.imageApi
+ import org.jellyfin.sdk.model.api.CollectionType
+-import timber.log.Timber
+ import java.util.UUID
+ import javax.inject.Inject
+ 
+@@ -159,45 +156,13 @@ class NavDrawerViewModel
+         /**
+          * Determine which nav drawer item should be highlighted as currently selected
+          */
+-        fun updateSelectedIndex() {
+-            viewModelScope.launchDefault {
+-                val asDestinations =
+-                    buildList {
+-                        addAll(serviceState.value.items)
+-                        addAll(serviceState.value.moreItems)
+-                    }.map {
+-                        when (it) {
+-                            is ServerNavDrawerItem -> it.destination
+-                            is NavDrawerItem.Favorites -> Destination.Favorites
+-                            is NavDrawerItem.Discover -> Destination.Discover
+-                            else -> null
+-                        }
+-                    }
+-
+-                val backstack = navigationManager.backStack.toList().reversed()
+-                for (i in 0..<backstack.size) {
+-                    val key = backstack[i]
+-                    val index =
+-                        if (key is Destination.Home) {
+-                            HOME_INDEX
+-                        } else if (key is Destination.Search) {
+-                            SEARCH_INDEX
+-                        } else if (key is Destination.NowPlaying) {
+-                            NOW_PLAYING_INDEX
+-                        } else {
+-                            val idx = asDestinations.indexOf(key)
+-                            if (idx >= 0) {
+-                                idx
+-                            } else {
+-                                null
+-                            }
+-                        }
+-                    Timber.v("Found $index => $key")
+-                    if (index != null) {
+-                        _state.update { it.copy(selectedIndex = index) }
+-                        break
+-                    }
+-                }
++        fun updateSelectedIndex(drawerItems: NavDrawerItemState = serviceState.value) {
++            val index = selectedDrawerIndex(navigationManager.backStack.toList(), drawerItems)
++            _state.update {
++                it.copy(
++                    selectedIndex = index,
++                    moreExpanded = it.moreExpanded || isMoreItem(index, drawerItems),
++                )
+             }
+         }
+ 
+@@ -264,9 +229,36 @@ data class ServerNavDrawerItem(
+     }
+ }
+ 
+-private const val HOME_INDEX = -1
+-private const val SEARCH_INDEX = -2
+-private const val NOW_PLAYING_INDEX = -3
++internal const val HOME_INDEX = -1
++internal const val SEARCH_INDEX = -2
++internal const val NOW_PLAYING_INDEX = -3
++
++/** Recalculate active navigation when a user's server libraries are reordered or disappear. */
++internal fun selectedDrawerIndex(backStack: List<Destination>, drawerItems: NavDrawerItemState): Int {
++    val destinations = (drawerItems.items + drawerItems.moreItems).map {
++        when (it) {
++            is ServerNavDrawerItem -> it.destination
++            NavDrawerItem.Favorites -> Destination.Favorites
++            NavDrawerItem.Discover -> Destination.Discover
++            NavDrawerItem.More -> null
++        }
++    }
++    for (destination in backStack.asReversed()) {
++        when (destination) {
++            is Destination.Home -> return HOME_INDEX
++            is Destination.Search -> return SEARCH_INDEX
++            Destination.NowPlaying -> return NOW_PLAYING_INDEX
++            else -> {
++                val index = destinations.indexOf(destination)
++                if (index >= 0) return index
++            }
++        }
++    }
++    return HOME_INDEX
++}
++
++internal fun isMoreItem(index: Int, drawerItems: NavDrawerItemState): Boolean =
++    index >= drawerItems.items.size && index < drawerItems.items.size + drawerItems.moreItems.size
+ 
+ /**
+  * Display the left side navigation drawer with [DestinationContent] on the right
+@@ -287,24 +279,24 @@ fun NavDrawer(
+             key = "${server.id}_${user.id}", // Keyed to the server & user to ensure its reset when switching either
+         ),
+ ) {
+-    LaunchedEffect(Unit) { viewModel.updateSelectedIndex() }
+-    val scope = rememberCoroutineScope()
+-    val context = LocalContext.current
+     val density = LocalDensity.current
++    val selectedLibraryRequester = remember { FocusRequester() }
++    val homeFocusRequester = remember { FocusRequester() }
+ 
+-    val focusRequester = remember { FocusRequester() }
+-
+-    // If the user presses back while on the home page, open the nav drawer, another back press will quit the app
++    // Home, Search and Settings never scroll out of the side rail.
+     BackHandler(enabled = (drawerState.currentValue == DrawerValue.Closed && destination is Destination.Home)) {
+         drawerState.setValue(DrawerValue.Open)
+-        focusRequester.requestFocus()
++        homeFocusRequester.tryRequestFocus()
+     }
+-    val serviceState by viewModel.serviceState.collectAsState()
++    val rawServiceState by viewModel.serviceState.collectAsState()
++    val serviceState = rawServiceState.forUser(server.id, user.id)
+     val state by viewModel.state.collectAsState()
+     val moreExpanded = state.moreExpanded
+-    // A negative index is a built-in page, >=0 is a library
+     val selectedIndex = state.selectedIndex
+ 
++    LaunchedEffect(destination, serviceState.items, serviceState.moreItems) {
++        viewModel.updateSelectedIndex(serviceState)
++    }
+     BackHandler(enabled = moreExpanded && drawerState.currentValue == DrawerValue.Open) {
+         viewModel.setShowMore(false)
+     }
+@@ -333,17 +325,17 @@ fun NavDrawer(
+         drawerContent = { drawerValue ->
+             val isOpen = drawerValue.isOpen
+             val spacedBy = 4.dp
+-            val searchFocusRequester = remember { FocusRequester() }
+ 
+-            ProvideTextStyle(MaterialTheme.typography.labelMedium) {
++            ProvideTextStyle(MaterialTheme.typography.labelLarge) {
+                 Column(
+                     horizontalAlignment = Alignment.CenterHorizontally,
+                     verticalArrangement = Arrangement.spacedBy(spacedBy),
+-                    modifier = Modifier.fillMaxHeight(),
++                    modifier = Modifier.fillMaxHeight()
++                        .background(MaterialTheme.colorScheme.surface.copy(alpha = if (isOpen) .98f else .78f))
++                        .padding(vertical = 8.dp),
+                 ) {
+-                    // Even though some must be clicked, focusing on it should clear other focused items
+                     val interactionSource = remember { MutableInteractionSource() }
+-                    val userImageUrl = remember(user) { viewModel.getUserImage(user) }
++                    val userImageUrl = remember(user.id, server.id) { viewModel.getUserImage(user) }
+                     ProfileIcon(
+                         user = user,
+                         imageUrl = userImageUrl,
+@@ -351,192 +343,132 @@ fun NavDrawer(
+                         drawerOpen = isOpen,
+                         interactionSource = interactionSource,
+                         onClick = {
+-                            viewModel.navigateToSetup(
+-                                SetupDestination.UserList(server),
++                            viewModel.navigateToSetup(SetupDestination.UserList(server))
++                        },
++                    )
++                    IconNavItem(
++                        text = stringResource(R.string.home),
++                        icon = Icons.Default.Home,
++                        selected = selectedIndex == HOME_INDEX,
++                        drawerOpen = isOpen,
++                        modifier = Modifier.focusRequester(homeFocusRequester),
++                        onClick = {
++                            viewModel.setIndex(HOME_INDEX)
++                            if (destination is Destination.Home) {
++                                viewModel.navigationManager.reloadHome()
++                                onClearBackdrop.invoke()
++                            } else {
++                                viewModel.navigationManager.goToHome()
++                            }
++                        },
++                    )
++                    IconNavItem(
++                        text = stringResource(R.string.search),
++                        icon = Icons.Default.Search,
++                        selected = selectedIndex == SEARCH_INDEX,
++                        drawerOpen = isOpen,
++                        onClick = {
++                            viewModel.setIndex(SEARCH_INDEX)
++                            viewModel.navigationManager.navigateToFromDrawer(Destination.Search())
++                        },
++                    )
++                    IconNavItem(
++                        text = stringResource(R.string.settings),
++                        icon = Icons.Default.Settings,
++                        selected = false,
++                        drawerOpen = isOpen,
++                        onClick = {
++                            viewModel.navigationManager.navigateTo(
++                                Destination.Settings(PreferenceScreenOption.BASIC),
+                             )
+                         },
+-                        modifier = Modifier,
+                     )
+                     AnimatedVisibility(
+                         visible = serviceState.nowPlayingEnabled,
+                         enter = expandVertically(expandFrom = Alignment.Top),
+                         exit = shrinkVertically(shrinkTowards = Alignment.Top),
+                     ) {
+-                        val interactionSource = remember { MutableInteractionSource() }
+                         IconNavItem(
+                             text = stringResource(R.string.now_playing),
+                             subtext = serviceState.nowPlayingTitle,
+                             icon = Icons.Default.PlayArrow,
+                             selected = selectedIndex == NOW_PLAYING_INDEX,
+                             drawerOpen = isOpen,
+-                            interactionSource = interactionSource,
+                             onClick = {
+                                 viewModel.setIndex(NOW_PLAYING_INDEX)
+                                 viewModel.navigationManager.navigateTo(Destination.NowPlaying)
+                             },
+-                            modifier =
+-                                Modifier
+-                                    .ifElse(
+-                                        selectedIndex == NOW_PLAYING_INDEX,
+-                                        Modifier.focusRequester(focusRequester),
+-                                    ),
+                         )
+                     }
++                    // Only the dynamic library list scrolls. Its stable keys preserve focus when
++                    // a library is pinned, moved, removed or added.
+                     LazyColumn(
+                         state = navDrawerListState,
+-                        contentPadding = PaddingValues(0.dp),
++                        contentPadding = PaddingValues(bottom = 4.dp),
+                         horizontalAlignment = Alignment.CenterHorizontally,
+-                        verticalArrangement = Arrangement.spacedByWithFooter(spacedBy),
+-                        modifier =
+-                            Modifier
+-                                .focusGroup()
+-                                .focusProperties {
+-                                    onEnter = {
+-                                        if (requestedFocusDirection == FocusDirection.Down) {
+-                                            searchFocusRequester.tryRequestFocus()
+-                                        } else {
+-                                            focusRequester.tryRequestFocus()
+-                                        }
++                        verticalArrangement = Arrangement.spacedBy(spacedBy),
++                        modifier = Modifier.weight(1f)
++                            .focusGroup()
++                            .focusProperties {
++                                onEnter = {
++                                    if (requestedFocusDirection == FocusDirection.Left && selectedIndex >= 0) {
++                                        selectedLibraryRequester.tryRequestFocus()
+                                     }
+-                                }.fillMaxHeight(),
++                                }
++                            },
+                     ) {
+-                        item {
+-                            val interactionSource = remember { MutableInteractionSource() }
+-                            IconNavItem(
+-                                text = stringResource(R.string.search),
+-                                icon = Icons.Default.Search,
+-                                selected = selectedIndex == SEARCH_INDEX,
+-                                drawerOpen = isOpen,
+-                                interactionSource = interactionSource,
+-                                onClick = {
+-                                    viewModel.setIndex(SEARCH_INDEX)
+-                                    viewModel.navigationManager.navigateToFromDrawer(Destination.Search())
+-                                },
+-                                modifier =
+-                                    Modifier
+-                                        .focusRequester(searchFocusRequester)
+-                                        .ifElse(
+-                                            selectedIndex == SEARCH_INDEX,
+-                                            Modifier.focusRequester(focusRequester),
+-                                        ),
+-                            )
+-                        }
+-                        item {
+-                            val interactionSource = remember { MutableInteractionSource() }
+-                            IconNavItem(
+-                                text = stringResource(R.string.home),
+-                                icon = Icons.Default.Home,
+-                                selected = selectedIndex == HOME_INDEX,
+-                                drawerOpen = isOpen,
+-                                interactionSource = interactionSource,
+-                                onClick = {
+-                                    viewModel.setIndex(HOME_INDEX)
+-                                    if (destination is Destination.Home) {
+-                                        viewModel.navigationManager.reloadHome()
+-                                        onClearBackdrop.invoke()
+-                                    } else {
+-                                        viewModel.navigationManager.goToHome()
+-                                    }
+-                                },
+-                                modifier =
+-                                    Modifier
+-                                        .ifElse(
+-                                            selectedIndex == HOME_INDEX,
+-                                            Modifier.focusRequester(focusRequester),
+-                                        ),
+-                            )
+-                        }
+-                        itemsIndexed(serviceState.items) { index, it ->
+-                            val interactionSource = remember { MutableInteractionSource() }
++                        itemsIndexed(serviceState.items, key = { _, item -> item.id }) { index, item ->
+                             NavItem(
+-                                library = it,
++                                library = item,
+                                 selected = selectedIndex == index,
+                                 moreExpanded = moreExpanded,
+                                 drawerOpen = isOpen,
+-                                interactionSource = interactionSource,
+-                                onClick = {
+-                                    viewModel.onClickDrawerItem(index, it)
+-                                },
+-                                modifier =
+-                                    Modifier
+-                                        .ifElse(
+-                                            selectedIndex == index,
+-                                            Modifier.focusRequester(focusRequester),
+-                                        ),
++                                onClick = { viewModel.onClickDrawerItem(index, item) },
++                                modifier = Modifier.ifElse(
++                                    selectedIndex == index,
++                                    Modifier.focusRequester(selectedLibraryRequester),
++                                ),
+                             )
+                         }
+                         if (serviceState.moreItems.isNotEmpty()) {
+-                            item {
+-                                val index = serviceState.items.size
+-                                val interactionSource = remember { MutableInteractionSource() }
++                            item(key = NavDrawerItem.More.id) {
++                                val hiddenSelected = isMoreItem(selectedIndex, serviceState) && !moreExpanded
+                                 NavItem(
+                                     library = NavDrawerItem.More,
+-                                    selected = false,
++                                    selected = hiddenSelected,
+                                     moreExpanded = moreExpanded,
+                                     drawerOpen = isOpen,
+-                                    interactionSource = interactionSource,
+                                     onClick = {
+-                                        viewModel.onClickDrawerItem(index, NavDrawerItem.More)
++                                        viewModel.onClickDrawerItem(serviceState.items.size, NavDrawerItem.More)
+                                     },
+-                                    modifier =
+-                                        Modifier
+-                                            .ifElse(
+-                                                selectedIndex == index,
+-                                                Modifier.focusRequester(focusRequester),
+-                                            ),
++                                    modifier = Modifier.ifElse(
++                                        hiddenSelected,
++                                        Modifier.focusRequester(selectedLibraryRequester),
++                                    ),
+                                 )
+                             }
+                         }
+                         if (moreExpanded) {
+-                            itemsIndexed(serviceState.moreItems) { index, it ->
+-                                val adjustedIndex =
+-                                    remember(serviceState) { (index + serviceState.items.size) }
+-                                val interactionSource = remember { MutableInteractionSource() }
++                            itemsIndexed(serviceState.moreItems, key = { _, item -> item.id }) { index, item ->
++                                val adjustedIndex = index + serviceState.items.size
+                                 NavItem(
+-                                    library = it,
++                                    library = item,
+                                     selected = selectedIndex == adjustedIndex,
+                                     moreExpanded = moreExpanded,
+                                     drawerOpen = isOpen,
+-                                    onClick = {
+-                                        viewModel.onClickDrawerItem(
+-                                            adjustedIndex,
+-                                            it,
+-                                        )
++                                    onClick = { viewModel.onClickDrawerItem(adjustedIndex, item) },
++                                    containerColor = if (isOpen) {
++                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .4f)
++                                    } else {
++                                        Color.Unspecified
+                                     },
+-                                    containerColor =
+-                                        if (isOpen) {
+-                                            MaterialTheme.colorScheme.surface.copy(alpha = .5f)
+-                                        } else {
+-                                            Color.Unspecified
+-                                        },
+-                                    interactionSource = interactionSource,
+-                                    modifier =
+-                                        Modifier
+-                                            .ifElse(
+-                                                selectedIndex == adjustedIndex,
+-                                                Modifier.focusRequester(focusRequester),
+-                                            ),
++                                    modifier = Modifier.ifElse(
++                                        selectedIndex == adjustedIndex,
++                                        Modifier.focusRequester(selectedLibraryRequester),
++                                    ),
+                                 )
+                             }
+                         }
+-                        item {
+-                            val interactionSource = remember { MutableInteractionSource() }
+-                            IconNavItem(
+-                                text = stringResource(R.string.settings),
+-                                icon = Icons.Default.Settings,
+-                                selected = false,
+-                                drawerOpen = isOpen,
+-                                interactionSource = interactionSource,
+-                                onClick = {
+-                                    viewModel.navigationManager.navigateTo(
+-                                        Destination.Settings(
+-                                            PreferenceScreenOption.BASIC,
+-                                        ),
+-                                    )
+-                                },
+-                                modifier = Modifier,
+-                            )
+-                        }
+                     }
+                 }
+             }
+@@ -579,6 +511,7 @@ fun NavigationDrawerScope.ProfileIcon(
+         modifier = modifier,
+         selected = false,
+         onClick = onClick,
++        colors = dragonNavItemColors(),
+         leadingContent = {
+             UserIconCardImage(
+                 id = user.id,
+@@ -590,7 +523,8 @@ fun NavigationDrawerScope.ProfileIcon(
+         },
+         supportingContent = {
+             Text(
+-                text = serverName,
++                text = "${user.name ?: user.id.toString()} · $serverName",
++                modifier = Modifier.enableMarquee(focused),
+                 maxLines = 1,
+             )
+         },
+@@ -598,7 +532,7 @@ fun NavigationDrawerScope.ProfileIcon(
+     ) {
+         Text(
+             modifier = Modifier.enableMarquee(focused),
+-            text = user.name ?: user.id.toString(),
++            text = stringResource(R.string.dragon_switch_profile),
+             maxLines = 1,
+         )
+     }
+@@ -618,8 +552,9 @@ fun NavigationDrawerScope.IconNavItem(
+     val focused by interactionSource.collectIsFocusedAsState()
+     NavigationDrawerItem(
+         modifier = modifier,
+-        selected = false,
++        selected = selected,
+         onClick = onClick,
++        colors = dragonNavItemColors(),
+         leadingContent = {
+             val color = navItemColor(selected, focused, drawerOpen)
+             Icon(
+@@ -693,12 +628,9 @@ fun NavigationDrawerScope.NavItem(
+     val focused by interactionSource.collectIsFocusedAsState()
+     NavigationDrawerItem(
+         modifier = modifier,
+-        selected = false,
++        selected = selected,
+         onClick = onClick,
+-        colors =
+-            NavigationDrawerItemDefaults.colors(
+-                containerColor = containerColor,
+-            ),
++        colors = dragonNavItemColors(containerColor),
+         leadingContent = {
+             val color = navItemColor(selected, focused, drawerOpen)
+             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+@@ -742,61 +674,29 @@ fun NavigationDrawerScope.NavItem(
+     }
+ }
+ 
++@Composable
++private fun dragonNavItemColors(containerColor: Color = Color.Unspecified) =
++    NavigationDrawerItemDefaults.colors(
++        containerColor = containerColor,
++        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = .14f),
++        selectedContentColor = MaterialTheme.colorScheme.onSurface,
++        focusedContainerColor = MaterialTheme.colorScheme.primaryContainer,
++        focusedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
++        focusedSelectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
++        focusedSelectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
++    )
++
+ @Composable
+ @ReadOnlyComposable
+ fun navItemColor(
+     selected: Boolean,
+     focused: Boolean,
+     drawerOpen: Boolean,
+-): Color {
+-    val theme = LocalTheme.current
+-    if (theme == AppThemeColors.OLED_BLACK) {
+-        return when {
+-            selected && focused -> Color.Black
+-            selected && !drawerOpen -> Color.White.copy(alpha = .5f)
+-            selected && drawerOpen -> Color.White.copy(alpha = .85f)
+-            focused -> Color.Black.copy(alpha = .5f)
+-            drawerOpen -> Color(0xFF707070)
+-            else -> Color(0xFF505050).copy(alpha = .66f)
+-        }
+-    } else {
+-        val alpha =
+-            when {
+-                drawerOpen -> .85f
+-                selected && !drawerOpen -> .5f
+-                else -> .2f
+-            }
+-        return when {
+-            selected && focused -> {
+-                when (theme) {
+-                    AppThemeColors.UNRECOGNIZED,
+-                    AppThemeColors.PURPLE,
+-                    AppThemeColors.BLUE,
+-                    AppThemeColors.GREEN,
+-                    AppThemeColors.ORANGE,
+-                    AppThemeColors.RED,
+-                    AppThemeColors.BROWN,
+-                    -> MaterialTheme.colorScheme.border
+-
+-                    AppThemeColors.BOLD_BLUE,
+-                    AppThemeColors.OLED_BLACK,
+-                    -> MaterialTheme.colorScheme.primary
+-                }
+-            }
+-
+-            selected -> {
+-                MaterialTheme.colorScheme.border
+-            }
+-
+-            focused -> {
+-                LocalContentColor.current
+-            }
+-
+-            else -> {
+-                MaterialTheme.colorScheme.onSurface
+-            }
+-        }.copy(alpha = alpha)
+-    }
++): Color = when {
++    focused -> LocalContentColor.current
++    selected -> MaterialTheme.colorScheme.border
++    drawerOpen -> MaterialTheme.colorScheme.onSurface.copy(alpha = .90f)
++    else -> MaterialTheme.colorScheme.onSurface.copy(alpha = .63f)
+ }
+ 
+ val DrawerState.isOpen: Boolean get() = this.currentValue.isOpen
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/nav/NavigationDrawerAndroid.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/nav/NavigationDrawerAndroid.kt
+index 0cca40c853c760cf8e9e0a2a6784cf9312913370..93e00b602e3fd35f9006b64d47e86fd7ac6f74d5 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/ui/nav/NavigationDrawerAndroid.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/ui/nav/NavigationDrawerAndroid.kt
+@@ -56,6 +56,7 @@ import androidx.tv.material3.NavigationDrawerItemColors
+ import androidx.tv.material3.NavigationDrawerItemDefaults
+ import androidx.tv.material3.NavigationDrawerScope
+ import androidx.tv.material3.rememberDrawerState
++import com.github.damontecres.wholphin.ui.tryRequestFocus
+ 
+ /**
+  * This is a re-implementation of [androidx.tv.material3.ModalNavigationDrawer].
+@@ -96,7 +97,7 @@ private fun DrawerSheet(
+     LaunchedEffect(key1 = drawerState.currentValue) {
+         if (drawerState.currentValue == DrawerValue.Open && focusState?.hasFocus == false) {
+             // used to grab focus if the drawer state is set to Open on start.
+-            focusRequester.requestFocus()
++            focusRequester.tryRequestFocus()
+         }
+         initializationComplete = true
+     }
+@@ -134,7 +135,7 @@ internal class NavigationDrawerScopeImpl(
+ ) : NavigationDrawerScope
+ 
+ internal val CollapsedDrawerItemWidth = 64.dp
+-internal val ExpandedDrawerItemWidth = 224.dp
++internal val ExpandedDrawerItemWidth = 252.dp
+ internal val DrawerIconSize = 24.dp
+ internal val DrawerIconPadding = (ListItemDefaults.IconSize - DrawerIconSize) / 2
+ internal val DrawerAnimationStiffness = Spring.StiffnessMedium
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/preferences/PreferencesContent.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/preferences/PreferencesContent.kt
 index e30484a4cdfce4f6a95e1507ad93af5aa22477ee..5a160d6118980588b01874458f52a908de7dc59b 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/preferences/PreferencesContent.kt
@@ -2383,7 +3147,7 @@ index a3bd52e43e8a409ced56a4ef262bebb4b36e7322..e571eb12d8c971e1fc972eb3ace0d175
              }
              if (state.downloading) {
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserContent.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserContent.kt
-index cfe7089029ef24d46012a8d83feb21354ed189b4..e5a75b712bceff8d9fa6c8a1fb92a965fe1e6530 100644
+index cfe7089029ef24d46012a8d83feb21354ed189b4..d455a3688087ef2e9a9944dc02e16dce82f30553 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserContent.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/ui/setup/SwitchUserContent.kt
 @@ -37,6 +37,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -2432,11 +3196,11 @@ index cfe7089029ef24d46012a8d83feb21354ed189b4..e5a75b712bceff8d9fa6c8a1fb92a965
                      ) {
                          Text(
 -                            text = stringResource(R.string.select_user),
-+                            text = stringResource(if (state.bonfireProfiles != null) R.string.dragon_who_watches else R.string.select_user),
++                            text = stringResource(R.string.dragon_who_watches),
                              style = MaterialTheme.typography.displaySmall,
                              color = MaterialTheme.colorScheme.onSurface,
                          )
-@@ -157,31 +175,46 @@ fun SwitchUserContent(
+@@ -157,31 +175,47 @@ fun SwitchUserContent(
                              color = MaterialTheme.colorScheme.onSurface,
                          )
                      }
@@ -2469,6 +3233,7 @@ index cfe7089029ef24d46012a8d83feb21354ed189b4..e5a75b712bceff8d9fa6c8a1fb92a965
 +                    if (profiles != null) {
 +                        BonfireProfilePicker(
 +                            profiles = profiles,
++                            currentUserId = currentUser?.id,
 +                            avatarUrls = viewModel::bonfireAvatarUrls,
 +                            busy = state.bonfireBusy,
 +                            error = state.bonfireError,
@@ -2508,7 +3273,7 @@ index cfe7089029ef24d46012a8d83feb21354ed189b4..e5a75b712bceff8d9fa6c8a1fb92a965
                  }
                  val resources = LocalResources.current
                  val message =
-@@ -287,7 +320,7 @@ fun SwitchUserContent(
+@@ -287,7 +321,7 @@ fun SwitchUserContent(
                          }
                      }
                      Text(
@@ -2841,6 +3606,112 @@ index b11b0b19c22ebb3cda40791c1ca1e48a78ee1921..652f043d87d84c32aca35a66ce5d716e
      // LoadingState for while adding/switching users
      val switchUserState: LoadingState = LoadingState.Pending,
      val loginAttempts: Int = 0,
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/setup/UserList.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/setup/UserList.kt
+index ddc171c93af69e2824ba7cf5cfcda3491745bf18..e70eff606217218bbfd19faddf243247d4b04800 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/ui/setup/UserList.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/ui/setup/UserList.kt
+@@ -102,7 +102,7 @@ fun UserList(
+                         .focusRestorer(firstFocusRequester)
+                         .focusRequester(focusRequester),
+             ) {
+-                itemsIndexed(users) { index, user ->
++                itemsIndexed(users, key = { _, user -> user.user.id.toString() }) { index, user ->
+                     UserIconCard(
+                         user = user,
+                         isCurrentUser = user.user.id == currentUser?.id,
+@@ -197,7 +197,7 @@ private fun UserIconCard(
+     val userColor = rememberIdColor(user.user.id)
+ 
+     // Track image loading errors
+-    var imageError by remember { mutableStateOf(false) }
++    var imageError by remember(user.user.id, user.imageUrl) { mutableStateOf(false) }
+ 
+     // Card dimensions - circular card
+     val cardSize = Cards.serverUserCircle
+@@ -304,7 +304,7 @@ fun UserIconCardImage(
+     modifier: Modifier = Modifier,
+     alpha: Float = 1f,
+ ) {
+-    var imageError by remember { mutableStateOf(false) }
++    var imageError by remember(id, imageUrl) { mutableStateOf(false) }
+     val userColor = rememberIdColor(id, alpha)
+     Box(
+         modifier =
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/theme/colors/PurpleThemeColors.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/theme/colors/PurpleThemeColors.kt
+index 68583c4c77da5162d45138acc3634a9db2b5586a..2372ed99d8cb5aff4c051aff601cb16ab783b2eb 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/ui/theme/colors/PurpleThemeColors.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/ui/theme/colors/PurpleThemeColors.kt
+@@ -5,6 +5,8 @@ import androidx.tv.material3.darkColorScheme
+ import androidx.tv.material3.lightColorScheme
+ import com.github.damontecres.wholphin.ui.theme.ThemeColors
+ 
++// The persisted PURPLE preset is the default Dragon Stream palette. Keep its enum value
++// so existing per-profile settings and the seven alternative presets remain compatible.
+ val PurpleThemeColors =
+     object : ThemeColors {
+         val primaryLight = Color(0xFF5F00D6)
+@@ -34,32 +36,32 @@ val PurpleThemeColors =
+         val inverseOnSurfaceLight = Color(0xFFF6EDFE)
+         val inversePrimaryLight = Color(0xFFD2BCFF)
+ 
+-        val primaryDark = Color(0xFFD2BCFF)
+-        val onPrimaryDark = Color(0xFF3D008F)
+-        val primaryContainerDark = Color(0xFF7A28FE)
+-        val onPrimaryContainerDark = Color(0xFFEADCFF)
+-        val secondaryDark = Color(0xFFD2BCFF)
+-        val onSecondaryDark = Color(0xFF3B167D)
+-        val secondaryContainerDark = Color(0xFF48415B)
+-        val onSecondaryContainerDark = Color(0xFFDFD3F8)
+-        val tertiaryDark = Color(0xFFA071F8)
+-        val onTertiaryDark = Color(0xFF5E0052)
+-        val tertiaryContainerDark = Color(0xFFB800A3)
+-        val onTertiaryContainerDark = Color(0xFFFFD7F0)
++        val primaryDark = Color(0xFFC6B4FF)
++        val onPrimaryDark = Color(0xFF24113F)
++        val primaryContainerDark = Color(0xFF563580)
++        val onPrimaryContainerDark = Color(0xFFF7F1FF)
++        val secondaryDark = Color(0xFF9FD0F4)
++        val onSecondaryDark = Color(0xFF0E2D43)
++        val secondaryContainerDark = Color(0xFF244362)
++        val onSecondaryContainerDark = Color(0xFFDCEEFF)
++        val tertiaryDark = Color(0xFF9BC7F6)
++        val onTertiaryDark = Color(0xFF112848)
++        val tertiaryContainerDark = Color(0xFF273A68)
++        val onTertiaryContainerDark = Color(0xFFE1ECFF)
+         val errorDark = Color(0xFFFFB4AB)
+         val onErrorDark = Color(0xFF690005)
+         val errorContainerDark = Color(0xFF93000A)
+         val onErrorContainerDark = Color(0xFFFFDAD6)
+-        val backgroundDark = Color(0xFF15121C)
+-        val onBackgroundDark = Color(0xFFE8DFF0)
+-        val surfaceDark = Color(0xFF15121C)
+-        val onSurfaceDark = Color(0xFFE8DFF0)
+-        val surfaceVariantDark = Color(0xFF4A4456)
+-        val onSurfaceVariantDark = Color(0xFFCCC3D9)
++        val backgroundDark = Color(0xFF0B1020)
++        val onBackgroundDark = Color(0xFFF0EFFA)
++        val surfaceDark = Color(0xFF11182D)
++        val onSurfaceDark = Color(0xFFF0EFFA)
++        val surfaceVariantDark = Color(0xFF1B2842)
++        val onSurfaceVariantDark = Color(0xFFC2CADC)
+         val scrimDark = Color(0xFF000000)
+-        val inverseSurfaceDark = Color(0xFFE8DFF0)
+-        val inverseOnSurfaceDark = Color(0xFF332E3A)
+-        val inversePrimaryDark = Color(0xFF741BF8)
++        val inverseSurfaceDark = Color(0xFFE8E3F8)
++        val inverseOnSurfaceDark = Color(0xFF202436)
++        val inversePrimaryDark = Color(0xFFB49EFF)
+ 
+         override val lightSchemeMaterial: androidx.compose.material3.ColorScheme =
+             androidx.compose.material3.lightColorScheme(
+@@ -180,6 +182,6 @@ val PurpleThemeColors =
+                 inverseSurface = inverseSurfaceDark,
+                 inverseOnSurface = inverseOnSurfaceDark,
+                 inversePrimary = inversePrimaryDark,
+-                border = inversePrimaryDark.copy(alpha = .75f),
++                border = inversePrimaryDark,
+             )
+     }
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/util/LoadingState.kt b/app/src/main/java/com/github/damontecres/wholphin/util/LoadingState.kt
 index 7c6182903b0a370fadd0ec4fdb0fdfc9effb988b..803bb74954da44f3594dcc9a6d165fa7b83a3c2f 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/util/LoadingState.kt
@@ -2854,7 +3725,7 @@ index 7c6182903b0a370fadd0ec4fdb0fdfc9effb988b..803bb74954da44f3594dcc9a6d165fa7
  
      data class Error(
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/util/Version.kt b/app/src/main/java/com/github/damontecres/wholphin/util/Version.kt
-index d3248935a4e51e4ed74a20ba727f31658a5ef7ca..17f6741846cbec168cd1e60cbe1c39a7feebd108 100644
+index d3248935a4e51e4ed74a20ba727f31658a5ef7ca..4e291b0b95845bf8fb364d6342a1e0415a188f3f 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/util/Version.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/util/Version.kt
 @@ -3,7 +3,7 @@ package com.github.damontecres.wholphin.util
@@ -2862,7 +3733,7 @@ index d3248935a4e51e4ed74a20ba727f31658a5ef7ca..17f6741846cbec168cd1e60cbe1c39a7
  
  /**
 - * Represents a version in the format of `<major>.<minor>.<patch>-<numCommits>-g<gitSha>` as output by `git describe`
-+ * Represents an upstream git-describe version or a Dragon TV alpha version.
++ * Represents an upstream git-describe version or a Dragon Stream alpha version.
   */
  @Serializable
  data class Version(
@@ -2946,10 +3817,10 @@ index 0000000000000000000000000000000000000000..1d6646391fae78898ba83a19ea7c56e8
 +</vector>
 diff --git a/app/src/main/res/values-fr/dragon_strings.xml b/app/src/main/res/values-fr/dragon_strings.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..cfd13d1cea69688ec805071e6182887a73bf23f6
+index 0000000000000000000000000000000000000000..4c77c84b51e8d662f3498b1754b291bea616c888
 --- /dev/null
 +++ b/app/src/main/res/values-fr/dragon_strings.xml
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,44 @@
 +<resources>
 +    <string name="dragon_who_watches">Qui regarde ?</string>
 +    <string name="dragon_other_account">Changer de compte</string>
@@ -2965,9 +3836,9 @@ index 0000000000000000000000000000000000000000..cfd13d1cea69688ec805071e6182887a
 +    <string name="dragon_login_to">Connectez-vous à %1$s</string>
 +    <string name="dragon_login_error">Échec de la connexion</string>
 +    <string name="dragon_bonfire_response_error">Bonfire a renvoyé une réponse inattendue. Vérifiez la version du plugin.</string>
-+    <string name="dragon_update_available">Mise à jour Dragon TV disponible : %1$s</string>
-+    <string name="dragon_update_current">Dragon TV est à jour. Aucune nouvelle version DEV signée.</string>
-+    <string name="dragon_update_permission">Autorisez Dragon TV à installer des applications, puis revenez et relancez la mise à jour.</string>
++    <string name="dragon_update_available">Mise à jour Dragon Stream disponible : %1$s</string>
++    <string name="dragon_update_current">Dragon Stream est à jour. Aucune nouvelle version DEV signée.</string>
++    <string name="dragon_update_permission">Autorisez Dragon Stream à installer des applications, puis revenez et relancez la mise à jour.</string>
 +    <string name="dragon_update_invalid">Le fichier de mise à jour a échoué aux vérifications.</string>
 +    <string name="dragon_update_signature">La signature ne correspond pas à cette installation. Une réinstallation unique est nécessaire.</string>
 +    <string name="dragon_diagnostics">Diagnostic</string>
@@ -2989,9 +3860,13 @@ index 0000000000000000000000000000000000000000..cfd13d1cea69688ec805071e6182887a
 +    <string name="dragon_hss_disabled">Jellyfin natif (HSS désactivé)</string>
 +    <string name="dragon_hss_empty">Jellyfin natif (aucune section HSS exploitable)</string>
 +    <string name="dragon_hss_failed">Jellyfin natif (HSS indisponible)</string>
++    <string name="dragon_switch_profile">Changer de profil</string>
++    <string name="dragon_theme_default">Dragon Stream (bleu nuit et violet)</string>
++    <string name="dragon_updated_toast">Dragon Stream a été mis à jour vers la version %s</string>
++    <string name="dragon_current_profile">Profil actif</string>
 +</resources>
 diff --git a/app/src/main/res/values-fr/strings.xml b/app/src/main/res/values-fr/strings.xml
-index d3e770842454614abf98253d717cd0a0ac94f10d..31e724e1165f26bb376f185c5ae5ccec8a59954e 100644
+index d3e770842454614abf98253d717cd0a0ac94f10d..d145c2348857c1998a6ede7a0b26fbef2a4c9008 100644
 --- a/app/src/main/res/values-fr/strings.xml
 +++ b/app/src/main/res/values-fr/strings.xml
 @@ -292,9 +292,9 @@
@@ -3013,8 +3888,8 @@ index d3e770842454614abf98253d717cd0a0ac94f10d..31e724e1165f26bb376f185c5ae5ccec
      <string name="content_scale_fill_height">Hauteur de remplissage</string>
 -    <string name="display_preset_default">Wholphin Par défaut</string>
 -    <string name="display_preset_compact">Wholphin Compact</string>
-+    <string name="display_preset_default">Dragon TV Par défaut</string>
-+    <string name="display_preset_compact">Dragon TV Compact</string>
++    <string name="display_preset_default">Dragon Stream Par défaut</string>
++    <string name="display_preset_compact">Dragon Stream Compact</string>
      <string name="display_preset_series_thumb">Images miniatures de la série</string>
      <string name="display_preset_episode_thumbnails">Images miniatures de l\'épisode</string>
      <string name="volume_lowest">Le plus bas</string>
@@ -3023,16 +3898,16 @@ index d3e770842454614abf98253d717cd0a0ac94f10d..31e724e1165f26bb376f185c5ae5ccec
      <string name="separate_types">Séparer par types</string>
      <string name="prefer_logos">Préférer les logos pour les titres</string>
 -    <string name="updated_toast">Wholphin a été mis à jour vers la version %s</string>
-+    <string name="updated_toast">Dragon TV a été mis à jour vers la version %s</string>
++    <string name="updated_toast">Dragon Stream a été mis à jour vers la version %s</string>
      <string name="view_more">Voir plus</string>
      <string name="discover_tv">Parcourir les séries</string>
      <string name="discover_movies">Parcourir les films</string>
 diff --git a/app/src/main/res/values/dragon_strings.xml b/app/src/main/res/values/dragon_strings.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..7edca5d8a6192b159a3002a1ac5ba56a2febada8
+index 0000000000000000000000000000000000000000..8f2e8b4462363ac2ec0401e5fd3bb3d82e47e5a4
 --- /dev/null
 +++ b/app/src/main/res/values/dragon_strings.xml
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,44 @@
 +<resources>
 +    <string name="dragon_who_watches">Who is watching?</string>
 +    <string name="dragon_other_account">Use another account</string>
@@ -3048,9 +3923,9 @@ index 0000000000000000000000000000000000000000..7edca5d8a6192b159a3002a1ac5ba56a
 +    <string name="dragon_login_to">Sign in to %1$s</string>
 +    <string name="dragon_login_error">Sign-in failed</string>
 +    <string name="dragon_bonfire_response_error">Bonfire returned an unexpected response. Check your plugin version.</string>
-+    <string name="dragon_update_available">Dragon TV update available: %1$s</string>
-+    <string name="dragon_update_current">Dragon TV is up to date. No newer signed DEV release.</string>
-+    <string name="dragon_update_permission">Allow Dragon TV to install apps, then return and retry the update.</string>
++    <string name="dragon_update_available">Dragon Stream update available: %1$s</string>
++    <string name="dragon_update_current">Dragon Stream is up to date. No newer signed DEV release.</string>
++    <string name="dragon_update_permission">Allow Dragon Stream to install apps, then return and retry the update.</string>
 +    <string name="dragon_update_invalid">The update file failed verification.</string>
 +    <string name="dragon_update_signature">The signature does not match this installation. A one-time reinstall is required.</string>
 +    <string name="dragon_diagnostics">Diagnostics</string>
@@ -3072,17 +3947,21 @@ index 0000000000000000000000000000000000000000..7edca5d8a6192b159a3002a1ac5ba56a
 +    <string name="dragon_hss_disabled">Native Jellyfin (HSS disabled)</string>
 +    <string name="dragon_hss_empty">Native Jellyfin (no usable HSS rows)</string>
 +    <string name="dragon_hss_failed">Native Jellyfin (HSS unavailable)</string>
++    <string name="dragon_switch_profile">Switch profile</string>
++    <string name="dragon_theme_default">Dragon Stream (night blue and violet)</string>
++    <string name="dragon_updated_toast">Dragon Stream updated to %s</string>
++    <string name="dragon_current_profile">Current profile</string>
 +</resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index cf49b425259b76cb9ab260c2bcf2f780ca006d4f..b23ecafc84948036cec02ce96ce6156da3cfb921 100644
+index cf49b425259b76cb9ab260c2bcf2f780ca006d4f..700163568932261484180b42554025cf4f99b139 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
 @@ -1,6 +1,6 @@
  <resources>
 -    <string name="app_name" translatable="false">Wholphin</string>
 -    <string name="app_name_long" translatable="false">Wholphin</string>
-+    <string name="app_name" translatable="false">Dragon TV</string>
-+    <string name="app_name_long" translatable="false">Dragon TV</string>
++    <string name="app_name" translatable="false">Dragon Stream</string>
++    <string name="app_name_long" translatable="false">Dragon Stream</string>
  
      <string name="about">About</string>
      <string name="active_recordings">Active Recordings</string>
@@ -3092,17 +3971,26 @@ index cf49b425259b76cb9ab260c2bcf2f780ca006d4f..b23ecafc84948036cec02ce96ce6156d
      <string name="content_scale_fill_height">Fill height</string>
 -    <string name="display_preset_default">Wholphin Default</string>
 -    <string name="display_preset_compact">Wholphin Compact</string>
-+    <string name="display_preset_default">Dragon TV Default</string>
-+    <string name="display_preset_compact">Dragon TV Compact</string>
++    <string name="display_preset_default">Dragon Stream Default</string>
++    <string name="display_preset_compact">Dragon Stream Compact</string>
      <string name="display_preset_series_thumb">Series Thumb images</string>
      <string name="display_preset_episode_thumbnails">Episode Thumbnail images</string>
  
+@@ -628,7 +628,7 @@
+     <string name="black">Black</string>
+     <string name="brown">Brown</string>
+     <string-array name="app_theme_colors">
+-        <item>@string/purple</item>
++        <item>@string/dragon_theme_default</item>
+         <item>@string/blue</item>
+         <item>@string/green</item>
+         <item>@string/orange</item>
 @@ -829,7 +829,7 @@
      <string name="select_all">Select all</string>
      <string name="separate_types">Separate types</string>
      <string name="prefer_logos">Prefer showing logos for titles</string>
 -    <string name="updated_toast">Wholphin updated to %s</string>
-+    <string name="updated_toast">Dragon TV updated to %s</string>
++    <string name="updated_toast">Dragon Stream updated to %s</string>
      <string name="remove_continue_watching">Remove from continue watching</string>
      <string name="remove_next_up">Remove series from next up</string>
      <string name="view_removed_next_up">View series removed from next up</string>
@@ -3386,12 +4274,98 @@ index 0000000000000000000000000000000000000000..976b9bbe437961ccb9b5386568a49f16
 +        }
 +    }
 +}
+diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonNavigationTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonNavigationTest.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..3a70ed7878fa4fb4690246bc99d8c169e1ec6c25
+--- /dev/null
++++ b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonNavigationTest.kt
+@@ -0,0 +1,80 @@
++package com.github.damontecres.wholphin.dragon
++
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.luminance
++import com.github.damontecres.wholphin.services.NavDrawerItemState
++import com.github.damontecres.wholphin.ui.nav.Destination
++import com.github.damontecres.wholphin.ui.nav.HOME_INDEX
++import com.github.damontecres.wholphin.ui.nav.SEARCH_INDEX
++import com.github.damontecres.wholphin.ui.nav.NOW_PLAYING_INDEX
++import com.github.damontecres.wholphin.ui.nav.NavDrawerItem
++import com.github.damontecres.wholphin.ui.nav.ServerNavDrawerItem
++import com.github.damontecres.wholphin.ui.nav.isMoreItem
++import com.github.damontecres.wholphin.ui.nav.selectedDrawerIndex
++import com.github.damontecres.wholphin.ui.theme.colors.PurpleThemeColors
++import org.jellyfin.sdk.model.api.BaseItemKind
++import org.jellyfin.sdk.model.api.CollectionType
++import org.junit.Assert.*
++import org.junit.Test
++import java.util.UUID
++import kotlin.math.max
++import kotlin.math.min
++
++class DragonNavigationTest {
++    private val server = UUID.fromString("8e3cdfa5-79a8-4bb9-bd9a-0e96b7dc974a")
++    private val firstUser = UUID.fromString("8e3cdfa5-79a8-4bb9-bd9a-0e96b7dc974b")
++    private val otherUser = UUID.fromString("8e3cdfa5-79a8-4bb9-bd9a-0e96b7dc974c")
++    private val library = ServerNavDrawerItem(firstUser, "Films",
++        Destination.MediaItem(firstUser, BaseItemKind.MOVIE), CollectionType.MOVIES)
++
++    @Test fun selectionFollowsDestinationsWhenLibrariesAreReorderedOrMovedIntoMore() {
++        val stack = listOf(Destination.Home(), library.destination,
++            Destination.MediaItem(otherUser, BaseItemKind.MOVIE))
++        val initial = NavDrawerItemState(items = listOf(NavDrawerItem.Favorites, library))
++        assertEquals(1, selectedDrawerIndex(stack, initial))
++        val reordered = initial.copy(items = listOf(library, NavDrawerItem.Favorites))
++        assertEquals(0, selectedDrawerIndex(stack, reordered))
++        val moved = initial.copy(items = listOf(NavDrawerItem.Favorites), moreItems = listOf(library))
++        val selected = selectedDrawerIndex(stack, moved)
++        assertEquals(1, selected)
++        assertTrue(isMoreItem(selected, moved))
++        assertFalse(isMoreItem(0, moved))
++        assertEquals(HOME_INDEX, selectedDrawerIndex(stack, initial.copy(items = emptyList())))
++    }
++
++    @Test fun fixedNavigationWorksWithoutAnyLibrary() {
++        val empty = NavDrawerItemState()
++        assertEquals(HOME_INDEX, selectedDrawerIndex(listOf(Destination.Home()), empty))
++        assertEquals(SEARCH_INDEX, selectedDrawerIndex(listOf(Destination.Home(), Destination.Search("film")), empty))
++        assertEquals(NOW_PLAYING_INDEX, selectedDrawerIndex(listOf(Destination.NowPlaying), empty))
++        assertFalse(isMoreItem(HOME_INDEX, empty))
++    }
++
++    @Test fun serverAndProfileSwitchCannotReusePreviousLibraryDrawer() {
++        val populated = NavDrawerItemState(items = listOf(library), moreItems = listOf(NavDrawerItem.Favorites),
++            nowPlayingEnabled = true, nowPlayingTitle = "Old title", ownerServerId = server, ownerUserId = firstUser)
++        assertSame(populated, populated.forUser(server, firstUser))
++        for (next in listOf(populated.forUser(server, otherUser), populated.forUser(otherUser, firstUser))) {
++            assertTrue(next.items.isEmpty() && next.moreItems.isEmpty() && next.allLibraries.isEmpty())
++            assertFalse(next.nowPlayingEnabled)
++            assertNull(next.nowPlayingTitle)
++        }
++    }
++
++    @Test fun defaultDragonStreamPaletteHasReadableTextAndFocus() {
++        val scheme = PurpleThemeColors.darkScheme
++        fun contrast(a: Color, b: Color): Float {
++            val l1 = a.luminance()
++            val l2 = b.luminance()
++            return (max(l1, l2) + .05f) / (min(l1, l2) + .05f)
++        }
++        listOf(scheme.background to scheme.onBackground, scheme.surface to scheme.onSurface,
++            scheme.surfaceVariant to scheme.onSurfaceVariant, scheme.primary to scheme.onPrimary,
++            scheme.primaryContainer to scheme.onPrimaryContainer, scheme.secondaryContainer to scheme.onSecondaryContainer,
++            scheme.tertiaryContainer to scheme.onTertiaryContainer).forEach { (bg, fg) ->
++            assertTrue("Text contrast must be at least 4.5:1", contrast(bg, fg) >= 4.5f)
++        }
++        assertTrue("The focus border must remain visible against the navy rail",
++            contrast(scheme.border, scheme.surface) >= 3f)
++    }
++}
 diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonRegressionTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonRegressionTest.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..61611785724455adefd71b60a8b25840f11c0bad
+index 0000000000000000000000000000000000000000..86ffb84eef01f3a83ab6d2f1aa1e6ebb90f6b2ef
 --- /dev/null
 +++ b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonRegressionTest.kt
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,96 @@
 +package com.github.damontecres.wholphin.dragon
 +
 +import android.content.Context
@@ -3420,12 +4394,13 @@ index 0000000000000000000000000000000000000000..61611785724455adefd71b60a8b25840
 +    fun installedAlphaVersionCanBeParsedForSettingsAndUpgrade() {
 +        assertFalse("DEV APK must use non-debug runtime settings", BuildConfig.DEBUG)
 +        assertEquals("v0.1.0-alpha02", Version.fromString("0.1.0-alpha02").toString())
-+        assertEquals("v0.2.0-alpha02", Version.fromString(BuildConfig.VERSION_NAME).toString())
++        assertEquals("v0.3.0-alpha01", Version.fromString(BuildConfig.VERSION_NAME).toString())
 +        val old = Version.fromString("0.1.0-alpha02")
 +        val next = Version.fromString(BuildConfig.VERSION_NAME)
 +        assertTrue(next.isGreaterThan(old))
 +        assertTrue(next.isGreaterThan(Version.fromString("0.2.0-alpha01")))
-+        assertTrue(Version.fromString("0.2.0").isGreaterThan(next))
++        assertTrue(next.isGreaterThan(Version.fromString("0.2.0-alpha02")))
++        assertTrue(Version.fromString("0.3.0").isGreaterThan(next))
 +        assertTrue(Version.fromString("v1.1.2-15-gabcdef").isGreaterThan(Version.fromString("1.1.2")))
 +        assertEquals("v1.1.2-15-gabcdef", Version.fromString("v1.1.2-15-gabcdef").toString())
 +        assertNull(Version.tryFromString("0.1.0-alphaINVALID"))
@@ -3457,7 +4432,7 @@ index 0000000000000000000000000000000000000000..61611785724455adefd71b60a8b25840
 +        every { context.packageManager } returns pm
 +        val updater = UpdateChecker(context, OkHttpClient())
 +        val updateViewModel = UpdateViewModel(mockk(), updater, mockk())
-+        assertEquals("v0.2.0-alpha02", updateViewModel.currentVersion.toString())
++        assertEquals("v0.3.0-alpha01", updateViewModel.currentVersion.toString())
 +        val upgrade = AppUpgradeHandler(context, mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), mockk())
 +        assertEquals(updateViewModel.currentVersion, upgrade.currentVersion)
 +    }
@@ -3489,10 +4464,10 @@ index 0000000000000000000000000000000000000000..61611785724455adefd71b60a8b25840
 +}
 diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonUpdateTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonUpdateTest.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..28c3949693c10e068f901639cdf45930c76176b6
+index 0000000000000000000000000000000000000000..da81a77143f93271eceb78af0c9b6a7817f7b6a4
 --- /dev/null
 +++ b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonUpdateTest.kt
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,96 @@
 +package com.github.damontecres.wholphin.dragon
 +
 +import com.github.damontecres.wholphin.services.DragonReleaseCatalog as Catalog
@@ -3534,6 +4509,19 @@ index 0000000000000000000000000000000000000000..28c3949693c10e068f901639cdf45930
 +        val selected = offered(release(), release("v0.1.2-alpha01"), release("v0.1.1-alpha01"))
 +        assertEquals(Version.fromString("v0.1.2-alpha01"), selected?.version)
 +        assertEquals(Catalog.url(selected!!.version, Catalog.APK), selected.downloadUrl)
++    }
++
++    @Test fun renameKeepsDiscoveryAndUpdateIdentityForExistingDragonTvInstallations() {
++        // The 0.2.0 updater knows these exact legacy asset names and repository URLs.
++        val next = Version.fromString("v0.3.0-alpha01")
++        val previous = Version.fromString("v0.2.0-alpha02")
++        val selected = Catalog.latest(JsonArray(listOf(release(next.toString()))), previous)
++        assertEquals(next, selected?.version)
++        assertEquals("https://github.com/floxiby/DragonTV/releases/download/v0.3.0-alpha01/DragonTV-DEV.apk", selected?.downloadUrl)
++        assertEquals("DragonTV-DEV.apk.sha256", Catalog.CHECKSUM)
++        assertEquals("DragonTV-DEV.cert-sha256", Catalog.CERTIFICATE)
++        assertTrue(Catalog.acceptsPackage(6, 7, "fr.dragon.tv.debug", "fr.dragon.tv.debug",
++            next, "0.3.0-alpha01", setOf(cert), setOf(cert), cert))
 +    }
 +
 +    @Test fun rejectsDraftStableForeignIncompleteDuplicateAndOversizeAssets() {
