@@ -1,15 +1,22 @@
 """Smoke-test the real Flutter web bundle on loopback with an in-memory Jellyfin fixture."""
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import os
 import json
 from pathlib import Path
-from threading import Thread
-
 from playwright.sync_api import sync_playwright
+from urllib.request import urlopen
 
-server = ThreadingHTTPServer(('127.0.0.1', 0), partial(SimpleHTTPRequestHandler, directory='www'))
-Thread(target=server.serve_forever, daemon=True).start()
-site = f'http://127.0.0.1:{server.server_port}'
+engine = os.environ.get('BROWSER', 'chrome')
+origin = 'http://127.0.0.1:8181'
+site = origin + '/dragon-stream/'
+with urlopen(site+'manifest.json') as req:
+    manifest = json.load(req)
+    assert manifest['scope'] == './' and manifest['start_url']=='./'
+    assert manifest['display']=='standalone' and manifest['name']=='Dragon Stream'
+with urlopen(origin+'/System/Info/Public') as req:
+    assert req.read() == b'fixture'
+with urlopen(site+'main.dart.wasm') as req:
+    assert req.headers.get_content_type() == 'application/wasm'
+    assert req.read(4) == bytes([0,97,115,109])
 mock = 'https://jellyfin.example.org'
 config = json.loads(Path('www/config.json').read_text())
 assert not config['forcedServerUrl'] and config['brandingName'] == 'Dragon Stream'
@@ -17,21 +24,21 @@ calls, errors, pins, listed = [], [], [], []
 approve = False
 household = dict(Id='b'*32, Name='AA_XX', ServerId='a'*32, Policy={'IsAdministrator':False})
 guest = dict(household, Id='c'*32, Name='AA_YY')
-out = Path('screens')
-out.mkdir(exist_ok=True)
+out = Path('screens') / engine
+out.mkdir(exist_ok=True,parents=True)
 
 def intercept(route):
     req = route.request
     url = req.url.split('?')[0]
-    if url == site + '/config.json' and use_mock:
+    if url == site + 'config.json' and use_mock:
         return route.fulfill(json={**config, 'forcedServerUrl': mock})
-    if url.startswith(site + '/'):
+    if url.startswith(site):
         return route.continue_()
     if not url.startswith(mock + '/'):
         return route.abort()
     path = url[len(mock):].lower()
     print(req.method, path)
-    headers = {'Access-Control-Allow-Origin': site, 'Access-Control-Allow-Credentials':'true',
+    headers = {'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials':'true',
         'Access-Control-Allow-Headers':req.headers.get('access-control-request-headers','*'),
         'Access-Control-Allow-Methods':'GET,POST,OPTIONS'}
     if req.method == 'OPTIONS':
@@ -83,20 +90,29 @@ def intercept(route):
     return route.fulfill(json=data, headers=headers)
 
 with sync_playwright() as pw:
-    browser = pw.chromium.launch(channel='chrome',args=['--enable-unsafe-swiftshader'])
+    if engine == 'webkit':
+        browser = pw.webkit.launch()
+        ua = pw.devices['iPhone 13']['user_agent']
+    else:
+        browser = pw.chromium.launch(channel='chrome',args=['--enable-unsafe-swiftshader'])
+        ua = pw.devices['Pixel 5']['user_agent']
     for use_mock in [False, True]:
         page = browser.new_page(viewport={'width':390,'height':844}, device_scale_factor=2,
-              locale='fr-FR', has_touch=True, is_mobile=True, service_workers='block')
+              locale='fr-FR', user_agent=ua, has_touch=True, is_mobile=True, service_workers='allow')
         page.on('pageerror', lambda e: errors.append(str(e)[:200]))
         page.route('**/*',intercept)
         page.goto(site, wait_until='domcontentloaded')
         try:
             page.locator('flutter-view').first.wait_for(state='attached',timeout=45000)
-            page.wait_for_timeout(6000)
+            page.wait_for_timeout(7500)
         finally:
             page.screenshot(path=out / ('saved.png' if use_mock else 'servers.png'))
         print('Page', page.title(),page.url)
         assert page.title() == 'Dragon Stream'
+        assert page.evaluate('document.baseURI') == site
+        if engine == 'chrome':
+            page.wait_for_function('navigator.serviceWorker.controller != null',timeout=12000)
+            assert page.evaluate('navigator.serviceWorker.ready.then(r=>r.scope)') == site
         if not use_mock:
             page.touchscreen.tap(155,350)
             page.wait_for_timeout(800)
@@ -152,7 +168,7 @@ with sync_playwright() as pw:
                     assert '/sessions/logout' not in calls
             assert '/users/me' in calls and '/sessions/logout' in calls, calls
             approve = False
-            page.wait_for_timeout(6000)
+            page.wait_for_timeout(7500)
             print('After sign in',page.url,'errors',errors)
             page.screenshot(path=out / 'home.png')
             if '/setup' in page.url:
@@ -160,10 +176,17 @@ with sync_playwright() as pw:
                 page.wait_for_timeout(4500)
             page.screenshot(path=out / 'library.png')
             print('Library',page.url)
-            page.touchscreen.tap(32,30)
+            page.locator('flt-semantics-placeholder').first.evaluate('(node) => node.click()',timeout=5000)
+            page.wait_for_timeout(1500)
+            you = page.locator('[aria-label="Vous"]').first
+            if not you.count():
+                you = page.get_by_text('Vous', exact=True).first
+            if you.count():
+                you.evaluate('(el) => el.click()')
+            else:
+                page.touchscreen.tap(328,796)
             page.wait_for_timeout(1500)
             page.screenshot(path=out / 'account.png')
-            page.locator('flt-semantics-placeholder').first.evaluate('(node) => node.click()',timeout=5000)
             page.wait_for_timeout(1200)
             switch = page.get_by_text('Changer de profil', exact=False).first
             if switch.count()==0:
@@ -185,7 +208,7 @@ with sync_playwright() as pw:
             assert listed == [True, True, True], calls
         page.close()
     browser.close()
-server.shutdown()
+
 print('Mock endpoints', calls, 'Uncaught exceptions',errors)
 assert not errors
 assert any('system/info' in x for x in calls)
