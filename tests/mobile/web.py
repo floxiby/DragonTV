@@ -71,7 +71,7 @@ def intercept(route):
         data = guest if 'profile-session' in str(req.headers) else household
     elif path == '/sessions/logout':
         return route.fulfill(status=204, headers=headers)
-    elif path.endswith('/views') or '/items' in path:
+    elif path == '/userviews' or path.endswith('/views') or '/items' in path:
         data = dict(Items=[], TotalRecordCount=0)
     elif 'system/ping' in path:
         data = 'Jellyfin Server'
@@ -154,6 +154,14 @@ with sync_playwright() as pw:
             page.wait_for_timeout(6000)
             print('After sign in',page.url,'errors',errors)
             page.screenshot(path=out / 'home.png')
+            if '/setup' in page.url:
+                page.touchscreen.tap(290,20)
+                page.wait_for_timeout(4500)
+            page.screenshot(path=out / 'library.png')
+            print('Library',page.url)
+            page.touchscreen.tap(361,30)
+            page.wait_for_timeout(1500)
+            page.screenshot(path=out / 'account.png')
             page.goto(site, wait_until='domcontentloaded')
             page.wait_for_timeout(7500)
             page.screenshot(path=out / 'restart.png')
