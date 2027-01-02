@@ -1,0 +1,57 @@
+name: Compiler Android avec le miroir Google de Maven Central
+on:
+  push:
+    branches: ['mobile/0.2.0']
+    paths: ['.github/workflows/mobile-android.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53336965966
+          name: DragonStream-0.2.0-source
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          path: project
+      - run: |
+          tar -xzf DragonStream-0.2.0-source.tar.gz
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+      - run: |
+          bash project/scripts/gradle-mirror.sh
+          printf '%s\n' 'org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=1G -XX:ReservedCodeCacheSize=256m' 'kotlin.daemon.jvmargs=-Xmx2G' >> ~/.gradle/gradle.properties
+          flutter pub get
+          flutter gen-l10n
+          flutter build apk --release --flavor mobile --dart-define=DISTRIBUTION_CHANNEL=apk
+          mkdir dist
+          apk=dist/DragonStream-Mobile-0.2.0.unsigned
+          input=$(find build/app/outputs/apk/mobile/release -name '*.apk' -print -quit)
+          cp "$input" "$apk"
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          if "$tools/apksigner" verify "$apk" >/dev/null 2>&1; then exit 1; fi
+          "$tools/aapt" dump badging "$apk" > /tmp/metadata
+          head -1 /tmp/metadata
+          grep -Fq "name='fr.floxiby.dragonstream.phone'" /tmp/metadata
+          grep -Fq "versionName='0.2.0'" /tmp/metadata
+          grep -Fq "versionCode='20'" /tmp/metadata
+          grep -Fq "application-label:'Dragon Stream Mobile'" /tmp/metadata
+          grep -q "launchable-activity:" /tmp/metadata
+          (cd dist && sha256sum * >SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v6
+        with:
+          name: DragonStream-0.2.0-Android
+          path: dist/
+          compression-level: 0
+          if-no-files-found: error
