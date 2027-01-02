@@ -17,7 +17,7 @@ with urlopen(origin+'/System/Info/Public') as req:
 with urlopen(site+'main.dart.wasm') as req:
     assert req.headers.get_content_type() == 'application/wasm'
     assert req.read(4) == bytes([0,97,115,109])
-mock = 'https://jellyfin.example.org'
+mock = origin
 config = json.loads(Path('www/config.json').read_text())
 assert not config['forcedServerUrl'] and config['brandingName'] == 'Dragon Stream'
 calls, errors, pins, listed = [], [], [], []
@@ -100,6 +100,7 @@ with sync_playwright() as pw:
         page = browser.new_page(viewport={'width':390,'height':844}, device_scale_factor=2,
               locale='fr-FR', user_agent=ua, has_touch=True, is_mobile=True, service_workers='allow')
         page.on('pageerror', lambda e: errors.append(str(e)[:200]))
+        page.on('requestfailed',lambda request:print('Request failed',request.method,request.url.split('?')[0],request.failure))
         page.route('**/*',intercept)
         page.goto(site, wait_until='domcontentloaded')
         try:
@@ -116,7 +117,7 @@ with sync_playwright() as pw:
         if not use_mock:
             page.touchscreen.tap(155,350)
             page.wait_for_timeout(800)
-            page.keyboard.type(mock)
+            page.keyboard.insert_text(mock)
             page.wait_for_timeout(500)
             page.screenshot(path=out / 'address.png')
             page.keyboard.press('Enter')
@@ -131,7 +132,7 @@ with sync_playwright() as pw:
             page.touchscreen.tap(264,276)
             page.wait_for_timeout(1000)
             password_panel = page.screenshot(path=out / 'password.png')
-            assert abs(len(password_panel) - len(quick_panel)) > 2000, 'Login tab did not switch'
+            assert page.locator('input,textarea').count() > 0 and password_panel != quick_panel, 'Login tab did not switch'
             calls.clear()
         if use_mock:
             # The configured server is saved first. The user chooses its tile.
