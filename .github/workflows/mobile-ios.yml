@@ -2,7 +2,7 @@ name: Dragon Stream Mobile 0.0.1 • iOS sur macOS 26
 on:
   push:
     branches: ['mobile/0.0.1']
-    paths: ['.github/workflows/mobile-ios.yml']
+    paths: ['.github/workflows/mobile-ios.yml', 'ios-compat/**']
   workflow_dispatch:
     inputs:
       build_id:
@@ -27,6 +27,21 @@ jobs:
           tar -xzf DragonStream-0.0.1-source.tar.gz
           grep -Fxq 'version: 0.0.1+1' pubspec.yaml
           xcodebuild -version
+      - uses: actions/checkout@v5
+        with:
+          path: adjustments
+          persist-credentials: false
+          sparse-checkout: ios-compat
+      - uses: actions/checkout@v5
+        with:
+          repository: RadicalMuffinMan/AetherEngine
+          ref: 22179bb90bb688c704a1a4c72c2eadb893779785
+          path: ios/AetherEngine
+          persist-credentials: false
+      - name: Adapter les expressions du banc d’essai vidéo à Swift 6.3
+        run: |
+          python3 adjustments/ios-compat/prepare.py
+          plutil -lint ios/Runner.xcodeproj/project.pbxproj
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.9'
