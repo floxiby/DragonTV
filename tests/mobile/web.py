@@ -52,7 +52,8 @@ def intercept(route):
         data = dict(Disabled=False, ApiVersion=2)
     elif path == '/plugins/profiles/list':
         auth = req.headers.get('authorization','')
-        listed.append(('profile-session' if listed else 'simulated-token') in auth)
+        expected = ('simulated-token','profile-session','alex-session')
+        listed.append(len(listed) < len(expected) and expected[len(listed)] in auth)
         data = [dict(ProfileUserId=household['Id'], ProfileName='Alex', RequiresPin=False),
                 dict(ProfileUserId=guest['Id'], ProfileName='Camille', RequiresPin=True)]
     elif path == '/plugins/profiles/switch':
@@ -168,21 +169,20 @@ with sync_playwright() as pw:
             if switch.count()==0:
                 switch = page.locator('[aria-label*="Changer de profil"]').first
             print('Switch profile button',switch.count())
-            if switch.count():
-                switch.evaluate('(el) => el.click()')
-                page.wait_for_timeout(2000)
-                page.screenshot(path=out / 'switch.png')
-                assert listed==[True,True],listed
-                listed.pop()
+            assert switch.count(), 'Action Changer de profil introuvable'
+            switch.evaluate('(el) => el.click()')
+            page.wait_for_timeout(2000)
+            page.screenshot(path=out / 'switch.png')
+            assert listed == [True,True],listed
+            page.touchscreen.tap(125,460)
+            page.wait_for_timeout(8000)
+            page.screenshot(path=out / 'unlocked.png')
+            assert calls.count('/plugins/profiles/switch') == 3 and calls.count('/sessions/logout') == 2, calls
             page.goto(site, wait_until='domcontentloaded')
             page.wait_for_timeout(7500)
             page.screenshot(path=out / 'restart.png')
             print('Restart',page.url,listed, errors)
-            assert listed == [True, True], calls
-            page.touchscreen.tap(125,460)
-            page.wait_for_timeout(3500)
-            page.screenshot(path=out / 'unlocked.png')
-            assert calls.count('/plugins/profiles/switch') == 3 and calls.count('/sessions/logout') == 2, calls
+            assert listed == [True, True, True], calls
         page.close()
     browser.close()
 server.shutdown()
