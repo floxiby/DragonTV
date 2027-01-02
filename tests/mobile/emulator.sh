@@ -1,14 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 id=fr.floxiby.dragonstream.phone
+capture() {
+  adb exec-out screencap -p > upgraded.png || true
+  adb logcat -d -b crash > crash.txt || true
+  adb logcat -d -s AndroidRuntime flutter ActivityManager ActivityTaskManager > mobile.txt || true
+  tail -70 crash.txt
+  tail -40 mobile.txt
+}
+trap capture EXIT
 adb root
 adb wait-for-device
 adb shell id | grep 'uid=0'
 adb install qa19.apk
 adb shell dumpsys package "$id" > previous.txt
 grep 'versionCode=19 ' previous.txt
-adb shell monkey -p "$id" -c android.intent.category.LAUNCHER 1
-sleep 10
+adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$id"
+sleep 15
 adb shell pidof "$id"
 adb shell am force-stop "$id"
 uid=$(adb shell stat -c %u "/data/data/$id")
@@ -24,8 +32,8 @@ grep 'versionName=0.2.0' current.txt
 diff <(grep 'firstInstallTime=' previous.txt) <(grep 'firstInstallTime=' current.txt)
 test "$(adb shell stat -c %u "/data/data/$id")" = "$uid"
 adb shell cat "$check" | grep 'profil-test:fr:8Mbit'
-adb shell monkey -p "$id" -c android.intent.category.LAUNCHER 1
-sleep 12
+adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$id"
+sleep 15
 adb shell pidof "$id"
 adb shell cat "$check" | grep 'profil-test:fr:8Mbit'
 adb exec-out screencap -p > upgraded.png
