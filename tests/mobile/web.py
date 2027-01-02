@@ -67,7 +67,7 @@ def intercept(route):
         if pins[-1] != '1234':
             return route.fulfill(status=403,json={},headers=headers)
         data = dict(JellyfinUserId=guest['Id'], ActiveProfileToken='profile-session')
-    elif path == '/users/me':
+    elif path in ('/users/me', '/users/'+guest['Id'], '/users/'+household['Id']):
         data = guest if 'profile-session' in str(req.headers) else household
     elif path == '/sessions/logout':
         return route.fulfill(status=204, headers=headers)
@@ -150,9 +150,14 @@ with sync_playwright() as pw:
                 if code=='9999':
                     assert '/sessions/logout' not in calls
             assert '/users/me' in calls and '/sessions/logout' in calls, calls
-            page.reload(wait_until='domcontentloaded')
+            approve = False
+            page.wait_for_timeout(6000)
+            print('After sign in',page.url,'errors',errors)
+            page.screenshot(path=out / 'home.png')
+            page.goto(site, wait_until='domcontentloaded')
             page.wait_for_timeout(7500)
             page.screenshot(path=out / 'restart.png')
+            print('Restart',page.url,listed, errors)
             assert listed == [True, True], calls
             page.touchscreen.tap(125,460)
             page.wait_for_timeout(3500)
