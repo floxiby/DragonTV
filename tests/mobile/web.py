@@ -5,6 +5,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 from urllib.request import urlopen
 
+upgrade = os.environ.get('MODE') == 'upgrade'
 engine = os.environ.get('BROWSER', 'chrome')
 origin = 'http://127.0.0.1:8181'
 site = origin + '/dragon-stream/'
@@ -106,6 +107,8 @@ with sync_playwright() as pw:
     for use_mock in [False, True]:
         page = browser.new_page(viewport={'width':390,'height':844}, device_scale_factor=2,
               locale='fr-FR', user_agent=ua, has_touch=True, is_mobile=True, service_workers='allow')
+        updates = []
+        page.on('response', lambda r: updates.append(r.status) if '/dragon-stream/mobile-release.json?' in r.url else None)
         page.on('pageerror', lambda e: errors.append(str(e)[:200]))
         page.on('requestfailed',lambda request:print('Request failed',request.method,request.url.split('?')[0],request.failure))
         Path('www/config.json').write_text(json.dumps({**config, 'forcedServerUrl':mock if use_mock else None}))
@@ -198,8 +201,25 @@ with sync_playwright() as pw:
             page.wait_for_timeout(8000)
             page.screenshot(path=out / 'unlocked.png')
             assert calls.count('/plugins/profiles/switch') == 3 and calls.count('/sessions/logout') == 2, calls
+            if upgrade:
+                import shutil
+                assert not updates
+                shutil.copyfile('www/config.json','www-next/config.json')
+                Path('www').rename('previous')
+                Path('www-next').rename('www')
+            else:
+                print('Release manifest checks',updates)
+                assert 200 in updates
+            with urlopen(site+'mobile-release.json') as req:
+                assert json.load(req)['version']=='0.2.0'
+            with urlopen(site+'version.json') as req:
+                assert json.load(req)['version']=='0.2.0'
             page.goto(site, wait_until='domcontentloaded')
-            page.wait_for_timeout(7500)
+            for _ in range(50):
+                page.wait_for_timeout(500)
+                if len(listed) >= 3:
+                    break
+            page.wait_for_timeout(1800)
             page.screenshot(path=out / 'restart.png')
             print('Restart',page.url,listed, errors)
             assert listed == [True, True, True], calls
