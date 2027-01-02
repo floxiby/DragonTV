@@ -2,7 +2,7 @@ name: Vérifier la mise à jour Android 19 vers 20
 on:
   push:
     branches: ['mobile/0.2.0']
-    paths: ['.github/workflows/mobile-upgrade.yml', 'tests/mobile/emulator.sh']
+    paths: ['.github/workflows/mobile-upgrade.yml', 'tests/mobile/emulator.sh', 'scripts/sign-mobile.sh']
 permissions:
   contents: read
   actions: read

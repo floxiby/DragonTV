@@ -29,6 +29,7 @@ if [[ -n "${LAST_CODE:-}" ]]; then test "$code" -gt "$LAST_CODE"; fi
 unset MOBILE_PASSWORD
 "$tools/apksigner" verify --verbose --print-certs "$output" > "$RUNNER_TEMP/cert"
 head -15 "$RUNNER_TEMP/cert"
-test "$(awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}' "$RUNNER_TEMP/cert")" = "$actual"
+grep -qx "Number of signers: 1" "$RUNNER_TEMP/cert"
+test "$(awk '/certificate SHA-256 digest:/ {print $NF}' "$RUNNER_TEMP/cert" | sort -u)" = "$actual"
 echo "$actual" > DragonStream-Mobile-0.2.0.cert-sha256
 sha256sum "$output" > DragonStream-Mobile-0.2.0.apk.sha256
