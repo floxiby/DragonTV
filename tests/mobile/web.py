@@ -40,7 +40,9 @@ def intercept(route):
     elif 'users/public' in path:
         data = []
     elif 'quickconnect/enabled' in path:
-        data = False
+        data = True
+    elif path in ('/quickconnect/initiate', '/quickconnect/connect'):
+        data = dict(Code='123456', Secret='simulated-session', Authenticated=False)
     elif 'system/ping' in path:
         data = 'Jellyfin Server'
     elif 'branding/configuration' in path:
@@ -74,6 +76,13 @@ with sync_playwright() as pw:
             page.wait_for_timeout(2200)
             page.screenshot(path=out / 'found.png')
             assert '/system/info/public' in calls, calls
+            page.touchscreen.tap(178,500)
+            page.wait_for_timeout(2500)
+            assert '/login?' in page.url, page.url
+            assert '/quickconnect/initiate' in calls, calls
+            page.touchscreen.tap(264,293)
+            page.wait_for_timeout(1000)
+            page.screenshot(path=out / 'password.png')
             calls.clear()
         if use_mock:
             # The configured server is saved first. The user chooses its tile.
@@ -81,6 +90,8 @@ with sync_playwright() as pw:
             page.wait_for_timeout(3000)
             page.screenshot(path=out / 'login.png')
             print('Login screen', page.url)
+            assert '/login?' in page.url
+            assert '/quickconnect/initiate' in calls, calls
             page.set_viewport_size({'width':844,'height':390})
             page.wait_for_timeout(1500)
             page.screenshot(path=out / 'landscape.png')
