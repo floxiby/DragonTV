@@ -159,9 +159,21 @@ with sync_playwright() as pw:
                 page.wait_for_timeout(4500)
             page.screenshot(path=out / 'library.png')
             print('Library',page.url)
-            page.touchscreen.tap(361,30)
+            page.touchscreen.tap(32,30)
             page.wait_for_timeout(1500)
             page.screenshot(path=out / 'account.png')
+            page.locator('flt-semantics-placeholder').first.evaluate('(node) => node.click()',timeout=5000)
+            page.wait_for_timeout(1200)
+            switch = page.get_by_text('Changer de profil', exact=False).first
+            if switch.count()==0:
+                switch = page.locator('[aria-label*="Changer de profil"]').first
+            print('Switch profile button',switch.count())
+            if switch.count():
+                switch.evaluate('(el) => el.click()')
+                page.wait_for_timeout(2000)
+                page.screenshot(path=out / 'switch.png')
+                assert listed==[True,True],listed
+                listed.pop()
             page.goto(site, wait_until='domcontentloaded')
             page.wait_for_timeout(7500)
             page.screenshot(path=out / 'restart.png')
