@@ -12,8 +12,6 @@ with urlopen(site+'manifest.json') as req:
     manifest = json.load(req)
     assert manifest['scope'] == './' and manifest['start_url']=='./'
     assert manifest['display']=='standalone' and manifest['name']=='Dragon Stream'
-with urlopen(origin+'/System/Info/Public') as req:
-    assert req.read() == b'fixture'
 with urlopen(site+'main.dart.wasm') as req:
     assert req.headers.get_content_type() == 'application/wasm'
     assert req.read(4) == bytes([0,97,115,109])
@@ -27,22 +25,26 @@ guest = dict(household, Id='c'*32, Name='AA_YY')
 out = Path('screens') / engine
 out.mkdir(exist_ok=True,parents=True)
 
-def intercept(route):
-    req = route.request
-    url = req.url.split('?')[0]
-    if url == site + 'config.json' and use_mock:
-        return route.fulfill(json={**config, 'forcedServerUrl': mock})
-    if url.startswith(site):
-        return route.continue_()
-    if not url.startswith(mock + '/'):
-        return route.abort()
-    path = url[len(mock):].lower()
-    print(req.method, path)
-    headers = {'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials':'true',
-        'Access-Control-Allow-Headers':req.headers.get('access-control-request-headers','*'),
-        'Access-Control-Allow-Methods':'GET,POST,OPTIONS'}
-    if req.method == 'OPTIONS':
-        return route.fulfill(status=204, headers=headers)
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from threading import Thread
+
+class Handler(BaseHTTPRequestHandler):
+    def respond(self,status,data):
+        payload=json.dumps(data).encode() if status!=204 else b''
+        self.send_response(status)
+        self.send_header('Content-Type','application/json')
+        self.send_header('Content-Length',str(len(payload)))
+        self.send_header('Cache-Control','no-store')
+        self.end_headers()
+        self.wfile.write(payload)
+    def do_GET(self):
+        dispatch(self)
+    do_POST = do_GET
+
+def dispatch(req):
+    path = req.path.split('?')[0].lower()
+    raw = req.rfile.read(int(req.headers.get('Content-Length','0')))
+    print(req.command, path, flush=True)
     calls.append(path)
     if path == '/system/info/public':
         data = dict(ServerName='Cinéma démo', Version='10.11.8', ProductName='Jellyfin Server',
@@ -64,21 +66,21 @@ def intercept(route):
         data = [dict(ProfileUserId=household['Id'], ProfileName='Alex', RequiresPin=False),
                 dict(ProfileUserId=guest['Id'], ProfileName='Camille', RequiresPin=True)]
     elif path == '/plugins/profiles/switch':
-        payload = req.post_data_json
+        payload = json.loads(raw)
         selected = payload['profileId'].replace('-','')
         assert not payload['endPreviousSession']
         if selected == household['Id']:
             assert 'pin' not in payload and 'profile-session' in req.headers.get('authorization','')
-            return route.fulfill(json=dict(JellyfinUserId=selected, ActiveProfileToken='alex-session'),headers=headers)
+            return req.respond(200,dict(JellyfinUserId=selected, ActiveProfileToken='alex-session'))
         assert selected == guest['Id']
         pins.append(payload.get('pin'))
         if pins[-1] != '1234':
-            return route.fulfill(status=403,json={},headers=headers)
+            return req.respond(403,{})
         data = dict(JellyfinUserId=guest['Id'], ActiveProfileToken='profile-session')
     elif path in ('/users/me', '/users/'+guest['Id'], '/users/'+household['Id']):
         data = guest if 'profile-session' in str(req.headers) else household
     elif path == '/sessions/logout':
-        return route.fulfill(status=204, headers=headers)
+        return req.respond(204,{})
     elif path == '/userviews' or path.endswith('/views') or '/items' in path:
         data = dict(Items=[], TotalRecordCount=0)
     elif 'system/ping' in path:
@@ -86,9 +88,14 @@ def intercept(route):
     elif 'branding/configuration' in path:
         data = {}
     else:
-        return route.fulfill(status=404, json={}, headers=headers)
-    return route.fulfill(json=data, headers=headers)
+        return req.respond(404,{})
+    return req.respond(200,data)
 
+server=ThreadingHTTPServer(('127.0.0.1',8182),Handler)
+Thread(target=server.serve_forever,daemon=True).start()
+with urlopen(origin+'/System/Info/Public') as req:
+    assert json.load(req)['Id']==household['ServerId']
+calls.clear()
 with sync_playwright() as pw:
     if engine == 'webkit':
         browser = pw.webkit.launch()
@@ -101,7 +108,7 @@ with sync_playwright() as pw:
               locale='fr-FR', user_agent=ua, has_touch=True, is_mobile=True, service_workers='allow')
         page.on('pageerror', lambda e: errors.append(str(e)[:200]))
         page.on('requestfailed',lambda request:print('Request failed',request.method,request.url.split('?')[0],request.failure))
-        page.route('**/*',intercept)
+        Path('www/config.json').write_text(json.dumps({**config, 'forcedServerUrl':mock if use_mock else None}))
         page.goto(site, wait_until='domcontentloaded')
         try:
             page.locator('flutter-view').first.wait_for(state='attached',timeout=45000)
@@ -177,18 +184,14 @@ with sync_playwright() as pw:
                 page.wait_for_timeout(4500)
             page.screenshot(path=out / 'library.png')
             print('Library',page.url)
-            page.locator('flt-semantics-placeholder').first.evaluate('(node) => node.click()',timeout=5000)
-            page.wait_for_timeout(1500)
-            you = page.locator('[aria-label="Vous"]').first
-            if not you.count():
-                you = page.get_by_text('Vous', exact=True).first
-            if you.count():
-                you.evaluate('(el) => el.click()')
-            else:
-                page.touchscreen.tap(328,796)
+            page.touchscreen.tap(332,797)
             page.wait_for_timeout(1500)
             page.screenshot(path=out / 'account.png')
             page.wait_for_timeout(1200)
+            placeholder = page.locator('flt-semantics-placeholder').first
+            if placeholder.count():
+                placeholder.evaluate('(node) => node.click()')
+                page.wait_for_timeout(1000)
             switch = page.get_by_text('Changer de profil', exact=False).first
             if switch.count()==0:
                 switch = page.locator('[aria-label*="Changer de profil"]').first
