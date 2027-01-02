@@ -1,0 +1,62 @@
+name: Dragon Stream Mobile 0.0.1 • iOS sur macOS 26
+on:
+  push:
+    branches: ['mobile/0.0.1']
+    paths: ['.github/workflows/mobile-ios.yml']
+  workflow_dispatch:
+    inputs:
+      build_id:
+        description: Numéro du run source 0.0.1
+        default: '53224842881'
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_id || '53224842881' }}
+          name: DragonStream-0.0.1-source
+      - name: Restaurer les sources 0.0.1
+        run: |
+          tar -xzf DragonStream-0.0.1-source.tar.gz
+          grep -Fxq 'version: 0.0.1+1' pubspec.yaml
+          xcodebuild -version
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+      - name: Dépendances et traductions
+        run: |
+          flutter pub get
+          flutter gen-l10n
+          grep -q 'Dragon Stream' lib/l10n/app_localizations_fr.dart
+      - name: Compiler et vérifier l’IPA non signé
+        run: |
+          mkdir -p dist Payload
+          chmod +x ios/game_host/fetch_cores.sh ios/game_host/wrap_frameworks.sh
+          ./ios/game_host/fetch_cores.sh
+          ./ios/game_host/wrap_frameworks.sh
+          flutter build ipa --release --no-codesign --dart-define=DISTRIBUTION_CHANNEL=ios_unsigned
+          app=$(find build/ios/archive -type d -path '*/Products/Applications/*.app' -print -quit)
+          test -d "$app"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = fr.floxiby.dragonstream.mobile
+          test "$(plutil -extract CFBundleDisplayName raw "$app/Info.plist")" = 'Dragon Stream'
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = 0.0.1
+          cp -R "$app" Payload/
+          zip -qry dist/DragonStream-Mobile-0.0.1-unsigned.ipa Payload
+          unzip -tq dist/*.ipa
+      - name: Empreinte de l’IPA
+        run: |
+          cd dist
+          shasum -a 256 *.ipa | tee SHA256SUMS.txt
+      - uses: actions/upload-artifact@v6
+        with:
+          name: DragonStream-0.0.1-iOS
+          path: dist/
+          compression-level: 0
+          if-no-files-found: error
