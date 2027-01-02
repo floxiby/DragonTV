@@ -46,3 +46,33 @@ for scale in 1 2 3; do
   if [[ $scale == 1 ]]; then suffix=""; fi
   "$im" "$mark" -resize "$((scale*112))x" "$icons/LaunchImage.imageset/LaunchImage$suffix.png"
 done
+
+# All Flutter callers now use the same transparent Dragon artwork.
+if grep -R -F --include='*.dart' 'assets/icons/moonfin_logo.svg' lib; then
+  echo "Ancien logo encore référencé" >&2
+  exit 1
+fi
+rm -f assets/icons/moonfin_logo.svg
+for preview in assets/icons/app_icons/*.png; do cp "$launcher" "$preview"; done
+for alternate in "$icons"/AppIcon-*.appiconset; do
+  for png in "$alternate"/*.png; do
+    original="$icons/AppIcon.appiconset/${png##*/}"
+    if [[ -f "$original" ]]; then cp "$original" "$png"; fi
+  done
+done
+for alias in "$res"/mipmap-anydpi-v26/ic_launcher_*.xml; do
+  cp "$res/mipmap-anydpi-v26/ic_launcher.xml" "$alias"
+done
+for png in "$res"/mipmap-*/ic_launcher_*.png; do
+  case "${png##*/}" in
+    ic_launcher_foreground.png|ic_launcher_monochrome.png) continue ;;
+  esac
+  dir="${png%/*}"
+  if [[ -f "$dir/ic_launcher.png" ]]; then cp "$dir/ic_launcher.png" "$png"; fi
+done
+rm -f "$res/drawable/ic_stat_moonfin.xml"
+for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+  mkdir -p "$res/drawable-$density"
+  width=$("$im" "$res/mipmap-$density/ic_launcher.png" -format '%w' info:)
+  "$im" "$mark" -resize "$((width/2))x" -channel RGB -evaluate set 100% +channel "$res/drawable-$density/ic_stat_moonfin.png"
+done

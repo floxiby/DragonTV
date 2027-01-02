@@ -1,4 +1,4 @@
-# Dragon Stream Mobile 0.0.1
+# Dragon Stream Mobile 0.0.2
 
 Version de test sur la base de [Moonfin Core 3.2.0](https://github.com/Moonfin-Client/Moonfin-Core/tree/d0eb05edd1cef0602fbb4483dc924f878547f00c). Le projet TV reste indépendant. Aucun envoi vers un store ou un canal de mise à jour.
 
@@ -8,7 +8,7 @@ Version de test sur la base de [Moonfin Core 3.2.0](https://github.com/Moonfin-C
 - iPhone. Extraire l’IPA non signé et le signer avec son propre compte avant installation. Si l’outil de signature le propose, enlever les extensions de widgets lors d’un essai avec un compte gratuit. Les services push sont désactivés.
 - Web. Extraire le ZIP Web à la racine d’un site HTTPS dédié. Servir les fichiers .wasm avec le type application/wasm. Utiliser une adresse Jellyfin HTTPS autorisée depuis cette origine. Le fichier config.json peut préremplir defaultServerUrl. Aucun déploiement automatique. Les capacités vidéo dépendent du navigateur.
 
-Choisir « Ajouter un serveur », entrer l’URL complète de Jellyfin puis se connecter. Vérifier la bibliothèque, une recherche, la lecture, le passage en paysage, la sélection audio et les sous-titres. Quitter après quelques minutes d’un film, relancer et contrôler la reprise avec le même profil. Vérifier également la déconnexion. Les profils Bonfire et les extensions Dragon ne font pas partie de cette validation initiale.
+Choisir « Ajouter un serveur », entrer l’URL complète de Jellyfin puis se connecter. Vérifier la bibliothèque, une recherche, la lecture, le passage en paysage, la sélection audio et les sous-titres. Quitter après quelques minutes d’un film, relancer et contrôler la reprise avec le même profil. Vérifier également la déconnexion. Avec Bonfire, contrôler le choix du profil au démarrage puis depuis le menu du compte, le refus d’un PIN faux et le changement de bibliothèque et de progression. Sans Bonfire, vérifier l’accès direct à Jellyfin.
 
 ## Compilation reproductible à partir de la révision indiquée
 
@@ -20,7 +20,7 @@ bash mobile/prepare.sh core
 cd core
 flutter pub get
 flutter gen-l10n
-flutter test --dart-define=DISTRIBUTION_CHANNEL=apk test/dragon_mobile_test.dart test/util/server_url_test.dart test/ui/screens/auth/login_quick_connect_test.dart
+flutter test --dart-define=DISTRIBUTION_CHANNEL=apk test/dragon_profiles_test.dart test/dragon_mobile_test.dart test/util/server_url_test.dart test/ui/screens/auth/login_quick_connect_test.dart
 flutter build apk --release --flavor mobile --dart-define=DISTRIBUTION_CHANNEL=apk
 flutter build web --wasm --release --no-web-resources-cdn
 ```

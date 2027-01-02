@@ -3,6 +3,9 @@ import json
 from pathlib import Path
 
 labels = {
+    "loadingAnimationImageMoonfinLogo", "screensaverComponentMoonfinLogo",
+    "loadingAnimationDescription", "loadingAnimationImageMoonfinPhases",
+    "screensaverBackdropMoonfin", "themeMoonfin","themeMoonfinSubtitle","mediaBarModeMoonfin",
     "appTitle", "appVersionFooter", "secureStorageUnavailableMessage",
     "exitApp", "playInMoonfin", "itemNotFoundInLibrary", "welcomeToMoonfin",
     "openInMoonfin", "signInToMoonfin", "aboutMoonfin", "notSetMpvConf"

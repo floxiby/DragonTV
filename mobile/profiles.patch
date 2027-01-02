@@ -1,0 +1,780 @@
+diff --git a/lib/auth/repositories/session_repository.dart b/lib/auth/repositories/session_repository.dart
+index a6f0a49..81b488e 100644
+--- a/lib/auth/repositories/session_repository.dart
++++ b/lib/auth/repositories/session_repository.dart
+@@ -1,5 +1,9 @@
+ import 'dart:async';
+ 
++import 'package:flutter/material.dart' show MaterialPageRoute, ScaffoldMessenger, SnackBar, Text;
++import '../../ui/screens/auth/dragon_profiles.dart';
++import '../services/bonfire.dart';
++
+ import 'package:custom_tv_text_field/custom_tv_text_field.dart';
+ import 'package:dio/dio.dart';
+ import 'package:flutter/foundation.dart' show visibleForTesting;
+@@ -137,6 +141,9 @@ class SessionRepository {
+   final _logger = Logger();
+ 
+   String? _activeServerId;
++  bool _bonfireActive = false;
++  bool _choosingProfile = false;
++  bool get bonfireActive => _bonfireActive && _activeUserId != null;
+   String? _activeUserId;
+   SessionState _state = SessionState.ready;
+   int _accountSelectionGeneration = 0;
+@@ -272,13 +279,73 @@ class SessionRepository {
+     bool validateToken = false,
+   }) => _whileChangingAccount(
+     () async {
++      if (_choosingProfile) return false;
++      final server = _serverRepository.getServer(serverId);
++      final stored = _authStore.getUser(serverId, userId);
++      DragonChoice? choice;
++      final services = GetIt.instance;
++      if (server != null && stored != null && server.serverType == ServerType.jellyfin &&
++          !PreviewMode.active && services.isRegistered<DeviceInfo>()) {
++        _choosingProfile = true;
++        Bonfire? api;
++        final generation = _accountSelectionGeneration;
++        try {
++          final token = stored.accessToken.isNotEmpty
++              ? stored.accessToken : await _credentialStore.getToken(serverId);
++          if (token == null || token.isEmpty) throw const ProfileFailure('Reconnecte-toi au serveur.');
++          final service = Bonfire(server.address, services<DeviceInfo>(), token);
++          api = service;
++          if (await service.enabled()) {
++            final nav = _router.routerDelegate.navigatorKey.currentState;
++            if (nav == null || !nav.mounted || generation != _accountSelectionGeneration) {
++              _setState(SessionState.ready);
++              return false;
++            }
++            final selected = await nav.push<DragonChoice>(MaterialPageRoute<DragonChoice>(
++              fullscreenDialog: true,
++              builder: (_) => DragonProfiles(api:service, account:stored, serverName:server.name),
++            ));
++            if (selected == null || generation != _accountSelectionGeneration) {
++              _setState(SessionState.ready);
++              return false;
++            }
++            choice = selected;
++            if (_activeUserId != selected.user.id || _activeServerId != serverId) {
++              await _stopPlaybackForSessionChange();
++            }
++            if (PlatformDetection.isIOS) await IosWidgetService.clear();
++            await _authStore.replaceBonfireUser(stored, selected.user, selected.household);
++            if (_authPrefs.savedAutoLoginServerId == serverId &&
++                _authPrefs.savedAutoLoginUserId == userId) {
++              await _authPrefs.setAutoLogin(serverId, selected.user.id);
++            }
++            await _authPrefs.setLastUserId(selected.user.id);
++            if (selected.user.accessToken != token) {
++              api = null;
++              unawaited(service.revokePrevious());
++            }
++          }
++        } catch (e) {
++          _setState(SessionState.ready);
++          final context = _router.routerDelegate.navigatorKey.currentContext;
++          if (context != null && context.mounted) {
++            ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(
++              e is ProfileFailure ? e.message : 'Impossible de vérifier les profils. Réessaie depuis le serveur.')));
++          }
++          return false;
++        } finally {
++          api?.close();
++          _choosingProfile = false;
++        }
++      }
+       final switched = await _switchCurrentSession(
+         serverId: serverId,
+-        userId: userId,
+-        username: username,
+-        password: password,
+-        validateToken: validateToken,
++        userId: choice?.user.id ?? userId,
++        username: choice == null ? username : null,
++        password: choice == null ? password : null,
++        validateToken: choice == null && validateToken,
+       );
++      if (switched) _bonfireActive = choice != null;
+       // Widgets kept for this account would outlive a failed sign-in.
+       if (!switched && PlatformDetection.isIOS) await IosWidgetService.clear();
+       return switched;
+@@ -571,6 +638,7 @@ class SessionRepository {
+   }) async {
+     try {
+       final serverUser = preFetched ?? await client.usersApi.getCurrentUser();
++      if (_activeServerId != serverId || _activeUserId != user.id) return false;
+       final isAdmin = serverUser.policy?.isAdministrator ?? false;
+       final canDownload = serverUser.policy?.enableContentDownloading ?? false;
+       final canManageSubtitles =
+@@ -1147,6 +1215,7 @@ class SessionRepository {
+ 
+     _activeServerId = null;
+     _activeUserId = null;
++    _bonfireActive = false;
+     _hasCheckedWriteAccess = false;
+     _userRepository.setCurrentUser(null);
+     _refreshCarBrowseTree(signedIn: false);
+diff --git a/lib/auth/services/bonfire.dart b/lib/auth/services/bonfire.dart
+new file mode 100644
+index 0000000..29b9cdf
+--- /dev/null
++++ b/lib/auth/services/bonfire.dart
+@@ -0,0 +1,156 @@
++import 'package:dio/dio.dart';
++import 'package:server_core/server_core.dart';
++
++import '../models/user.dart';
++
++class ProfileFailure implements Exception {
++  const ProfileFailure(this.message);
++  final String message;
++}
++
++String bonfireId(Object? value) {
++  final id = value is String ? value.toLowerCase() : '';
++  if (!RegExp(r'^(?:[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$').hasMatch(id)) {
++    throw const ProfileFailure('Identifiant de profil incorrect.');
++  }
++  return id.replaceAll('-', '');
++}
++
++String _uuid(String id) => [id.substring(0,8), id.substring(8,12), id.substring(12,16),
++    id.substring(16,20), id.substring(20)].join('-');
++
++Map<String, dynamic> _fields(dynamic raw) {
++  if (raw is! Map) throw const ProfileFailure('Réponse de profils non reconnue.');
++  return {for (final e in raw.entries) e.key.toString().toLowerCase(): e.value};
++}
++
++class DragonProfile {
++  const DragonProfile(this.id, this.name, this.requiresPin, this.image);
++  final String id;
++  final String name;
++  final bool requiresPin;
++  final String? image;
++
++  static List<DragonProfile> parse(dynamic body) {
++    if (body is! List || body.isEmpty) throw const ProfileFailure('Aucun profil disponible.');
++    final seen = <String>{};
++    return body.map<DragonProfile>((raw) {
++      final values = _fields(raw);
++      final id = bonfireId(values['profileuserid']);
++      final name = values['profilename'];
++      final pin = values['requirespin'];
++      if (name is! String || name.trim().isEmpty || pin is! bool || !seen.add(id)) {
++        throw const ProfileFailure('Liste de profils incorrecte.');
++      }
++      return DragonProfile(id, name.trim(), pin, values['profileimage'] as String?);
++    }).toList();
++  }
++
++  String avatar(String base) {
++    final source = Uri.tryParse(image?.trim() ?? '');
++    if (source != null && source.userInfo.isEmpty) {
++      if (source.scheme == 'https' && source.host.isNotEmpty) return source.toString();
++      if (source.scheme == 'http' && source.host.isNotEmpty && source.origin == Uri.parse(base).origin) return source.toString();
++      final path = source.path.replaceFirst(RegExp(r'^/'), '');
++      if (path.toLowerCase().replaceAll('-', '') == 'plugins/profiles/image/$id') {
++        return Uri.parse('$base/plugins/profiles/image/${_uuid(id)}').replace(
++          queryParameters: {'size':'thumb', if (source.queryParameters['v'] != null) 'v':source.queryParameters['v']!},
++        ).toString();
++      }
++    }
++    return '$base/Users/$id/Images/Primary?maxWidth=256&maxHeight=256';
++  }
++}
++
++class Bonfire {
++  Bonfire(String address, this.device, this.token, {Dio? transport})
++      : base = address.replaceFirst(RegExp(r'/+$'), ''),
++        _http = transport ?? Dio(BaseOptions(
++          connectTimeout: const Duration(seconds: 8),
++          receiveTimeout: const Duration(seconds: 12),
++        ));
++  final String base;
++  final DeviceInfo device;
++  final String token;
++  final Dio _http;
++  void close() => _http.close(force: true);
++
++  Future<Response<dynamic>> _call(String path, {String? auth, Map<String,dynamic>? data}) async {
++    return _http.request<dynamic>('$base/$path', data: data, options: Options(
++      method: data == null ? 'GET' : 'POST',
++      followRedirects: false, validateStatus: (_) => true,
++      headers: {
++        'Accept':'application/json',
++        if (auth != null) 'Authorization':buildServerAuthorizationHeader(
++          scheme:'MediaBrowser',deviceInfo:device,accessToken:auth),
++      },
++    )).timeout(const Duration(seconds: 15));
++  }
++
++  bool _ok(Response<dynamic> r) => r.statusCode != null && r.statusCode! >= 200 && r.statusCode! < 300;
++
++  Future<bool> enabled() async {
++    final response = await _call('plugins/profiles/info');
++    if (response.statusCode == 404) return false;
++    if (!_ok(response)) throw const ProfileFailure('Impossible de vérifier les profils.');
++    final info = _fields(response.data);
++    if (info['disabled'] == true) return false;
++    if (![1,2].contains(info['apiversion'] ?? 1)) {
++      throw const ProfileFailure('Version de Bonfire incompatible.');
++    }
++    return true;
++  }
++
++  Future<List<DragonProfile>> profiles() async {
++    final response = await _call('plugins/profiles/list', auth:token);
++    if (response.statusCode == 401) throw const ProfileFailure('Session expirée. Reconnecte-toi au serveur.');
++    if (!_ok(response)) throw const ProfileFailure('Impossible de charger les profils.');
++    return DragonProfile.parse(response.data);
++  }
++
++  Future<PrivateUser> activate(String serverId, DragonProfile selected, String? pin) async {
++    if (selected.requiresPin && !RegExp(r'^[0-9]{4,8}$').hasMatch(pin ?? '')) {
++      throw const ProfileFailure('Le code PIN doit contenir 4 à 8 chiffres.');
++    }
++    final response = await _call('plugins/profiles/switch', auth:token, data:{
++      'profileId':_uuid(selected.id), if (selected.requiresPin) 'pin':pin,
++      'endPreviousSession':false,
++    });
++    if (!_ok(response)) {
++      final code = response.headers.value('x-bonfire-error');
++      if (response.statusCode == 429 || response.statusCode == 423) {
++        throw const ProfileFailure('Profil temporairement verrouillé. Réessaie plus tard.');
++      }
++      if (code?.startsWith('pin_') == true || (selected.requiresPin && [400,403].contains(response.statusCode))) {
++        throw const ProfileFailure('Code PIN refusé. Réessaie.');
++      }
++      throw const ProfileFailure('Connexion au profil refusée. Actualise les profils.');
++    }
++    final data = _fields(response.data);
++    final next = data['activeprofiletoken'];
++    if (next is! String || next.trim().isEmpty || bonfireId(data['jellyfinuserid']) != selected.id) {
++      throw const ProfileFailure('Le serveur n’a pas confirmé le profil choisi.');
++    }
++    final me = await _call('Users/Me',auth:next);
++    if (!_ok(me) || bonfireId(_fields(me.data)['id']) != selected.id) {
++      throw const ProfileFailure('Identité du profil non confirmée par Jellyfin.');
++    }
++    final account = _fields(me.data);
++    final policy = _fields(account['policy'] ?? {});
++    return PrivateUser(id:selected.id, serverId:serverId, name:selected.name, accessToken:next,
++      imageTag:account['primaryimagetag'] as String?, lastUsed:DateTime.now(),
++      isAdministrator:policy['isadministrator'] == true,
++      canDownload:policy['enablecontentdownloading'] == true,
++      canManageSubtitles:policy['canfetchremotesubtitles'] == true,
++      canManageCollections:policy['enablecollectionmanagement'] == true,
++      canManageLiveTv:policy['enablelivetvmanagement'] == true);
++  }
++
++  Future<void> revokePrevious() async {
++    try {
++      await _call('Sessions/Logout',auth:token,data:{}).timeout(const Duration(seconds:4));
++    } catch (_) {
++      // The replaced token is no longer reachable through the local account list.
++    } finally { close(); }
++  }
++}
+diff --git a/lib/auth/store/authentication_store.dart b/lib/auth/store/authentication_store.dart
+index 0475cda..78c1baf 100644
+--- a/lib/auth/store/authentication_store.dart
++++ b/lib/auth/store/authentication_store.dart
+@@ -117,6 +117,31 @@ class AuthenticationStore {
+     return PrivateUser.fromJson(userId, serverId, userData);
+   }
+ 
++  /// Replace the previous household login with one validated session.
++  /// Other accounts and servers keep their saved sessions.
++  Future<void> replaceBonfireUser(PrivateUser old, PrivateUser next, Set<String> members) async {
++    if (old.serverId != next.serverId || !members.contains(next.id) || next.accessToken.isEmpty) {
++      throw StateError('Invalid profile change');
++    }
++    final servers = Map<String, dynamic>.from(_servers);
++    final server = Map<String, dynamic>.from(servers[old.serverId] as Map);
++    final users = Map<String, dynamic>.from(server['users'] as Map);
++    final anchor = users[old.id];
++    if (anchor is! Map || anchor['accessToken'] != old.accessToken) {
++      throw StateError('Session changed');
++    }
++    users.removeWhere((id, _) => id == old.id || members.contains(id.toLowerCase().replaceAll('-', '')));
++    users[next.id] = next.toJson();
++    server['users'] = users;
++    servers[old.serverId] = server;
++    final updated = {..._data, 'servers': servers};
++    final prefs = _prefs;
++    if (prefs != null && !await prefs.setString(_storeKey, jsonEncode(updated))) {
++      throw StateError('Cannot persist profile change');
++    }
++    _data = updated;
++  }
++
+   Future<void> putUser(PrivateUser user) async {
+     final servers = Map<String, dynamic>.from(_servers);
+     final serverData =
+diff --git a/lib/data/services/app_icon_service.dart b/lib/data/services/app_icon_service.dart
+index dc06bd3..49fbb7e 100644
+--- a/lib/data/services/app_icon_service.dart
++++ b/lib/data/services/app_icon_service.dart
+@@ -1,6 +1,6 @@
+ import 'package:flutter/services.dart';
+ 
+-import '../../util/platform_detection.dart';
++
+ 
+ /// The home screen icons, named as the Apple asset catalogs name them. Android
+ /// maps each name to a launcher alias in its manifest.
+@@ -30,10 +30,7 @@ enum AppIconVariant {
+ class AppIconService {
+   static const _channel = MethodChannel('moonfin/app_icon');
+ 
+-  static bool get isAvailable =>
+-      PlatformDetection.isIOS ||
+-      PlatformDetection.isAppleTV ||
+-      PlatformDetection.isAndroid;
++  static bool get isAvailable => false;
+ 
+   static Future<AppIconVariant> current() async {
+     final name = await _channel.invokeMethod<String>('current');
+diff --git a/lib/ui/screens/admin/admin_shell_screen.dart b/lib/ui/screens/admin/admin_shell_screen.dart
+index 5a7c5c0..9a57532 100644
+--- a/lib/ui/screens/admin/admin_shell_screen.dart
++++ b/lib/ui/screens/admin/admin_shell_screen.dart
+@@ -1,5 +1,4 @@
+ import 'package:flutter/material.dart';
+-import 'package:flutter_svg/flutter_svg.dart';
+ import 'package:go_router/go_router.dart';
+ import 'package:moonfin_design/moonfin_design.dart';
+ 
+@@ -594,14 +593,10 @@ class _ExitMark extends StatelessWidget {
+               child: Column(
+                 mainAxisSize: MainAxisSize.min,
+                 children: [
+-                  SvgPicture.asset(
+-                    'assets/icons/moonfin_logo.svg',
++                  Image.asset(
++                    'assets/icons/dragon_stream.png',
+                     width: size,
+                     height: size,
+-                    colorFilter: ColorFilter.mode(
+-                      scheme.onSurface,
+-                      BlendMode.srcIn,
+-                    ),
+                   ),
+                   const SizedBox(height: 2),
+                   Text(
+diff --git a/lib/ui/screens/auth/dragon_profiles.dart b/lib/ui/screens/auth/dragon_profiles.dart
+new file mode 100644
+index 0000000..a01b117
+--- /dev/null
++++ b/lib/ui/screens/auth/dragon_profiles.dart
+@@ -0,0 +1,175 @@
++import 'package:flutter/material.dart';
++import 'package:flutter/services.dart';
++
++import '../../../auth/models/user.dart';
++import '../../../auth/services/bonfire.dart';
++import '../../widgets/dragon_signature.dart';
++
++/// Only a verified switch or an explicit indication that Bonfire is absent
++/// permits entry. Back and cancellation never imply use of the parent account.
++class DragonChoice {
++  const DragonChoice(this.user, this.household);
++  final PrivateUser user;
++  final Set<String> household;
++}
++
++class DragonProfiles extends StatefulWidget {
++  const DragonProfiles({super.key, required this.api, required this.account, required this.serverName});
++  final Bonfire api;
++  final PrivateUser account;
++  final String serverName;
++  @override
++  State<DragonProfiles> createState() => _DragonProfilesState();
++}
++
++class _DragonProfilesState extends State<DragonProfiles> {
++  static const accent = Color(0xFF61E6D0);
++  final pin = TextEditingController();
++  List<DragonProfile> profiles = [];
++  String? error;
++  DragonProfile? locked;
++  bool busy = true;
++  @override
++  void initState() {
++    super.initState();
++    _load();
++  }
++  @override
++  void dispose() {
++    pin.dispose();
++    super.dispose();
++  }
++
++  void _failure(Object e) {
++    if (!mounted) return;
++    pin.clear();
++    setState(() {
++      error = e is ProfileFailure ? e.message : 'Serveur indisponible. Vérifie ta connexion.';
++      busy = false;
++    });
++  }
++
++  Future<void> _load() async {
++    setState(() { busy = true; error = null; locked = null; });
++    try {
++      final result = await widget.api.profiles();
++      if (mounted) setState(() { profiles = result; busy = false; });
++    } catch (e) { _failure(e); }
++  }
++
++  Future<void> _choose(DragonProfile profile) async {
++    if (busy) return;
++    if (profile.requiresPin && locked != profile) {
++      pin.clear();
++      setState(() { locked = profile; error = null; });
++      return;
++    }
++    setState(() { busy = true; error = null; });
++    try {
++      final user = await widget.api.activate(widget.account.serverId, profile, pin.text);
++      if (!mounted) return;
++      pin.clear();
++      if (ModalRoute.of(context)?.isCurrent != true) {
++        _failure(const ProfileFailure('Sélection interrompue. Réessaie.'));
++        return;
++      }
++      Navigator.of(context).pop(DragonChoice(user, profiles.map((p)=>p.id).toSet()));
++    } catch (e) { _failure(e); }
++  }
++
++  Widget _avatar(DragonProfile profile, int index) {
++    const colors = [Color(0xFF50419D), Color(0xFF176D76), Color(0xFF84396D), Color(0xFF2C528E)];
++    return Container(
++      width: 78, height: 78,
++      decoration: BoxDecoration(shape: BoxShape.circle, color: colors[index % colors.length],
++        border: Border.all(color: const Color(0x50FFFFFF), width: 2)),
++      child: ClipOval(child: Image.network(profile.avatar(widget.api.base), fit: BoxFit.cover,
++        excludeFromSemantics:true, errorBuilder: (_, __, ___) => Center(child: Text(
++          profile.name.characters.first.toUpperCase(),
++          style: const TextStyle(fontSize:30,fontWeight:FontWeight.w700,color:Colors.white))))),
++    );
++  }
++
++  Widget _tile(DragonProfile profile, int index) => SizedBox(
++    width: 126,
++    child: Material(
++      color: const Color(0x661A203D),
++      borderRadius: BorderRadius.circular(20),
++      child: InkWell(
++        borderRadius: BorderRadius.circular(20),
++        onTap: busy ? null : () => _choose(profile),
++        child: Padding(padding: const EdgeInsets.symmetric(vertical:16,horizontal:6),
++          child: Column(mainAxisSize: MainAxisSize.min,children:[
++            Stack(clipBehavior: Clip.none, children:[
++              _avatar(profile,index),
++              if(profile.requiresPin) const Positioned(right:-3,bottom:-2,child: CircleAvatar(
++                radius:14,backgroundColor:Color(0xFF14182E),
++                child: Icon(Icons.lock_rounded,size:16,color:accent))),
++            ]),
++            const SizedBox(height:12),
++            Text(profile.name,textAlign:TextAlign.center,maxLines:2,overflow:TextOverflow.ellipsis,
++              style:const TextStyle(color:Colors.white,fontWeight:FontWeight.w600,fontSize:16)),
++          ])),
++      ),
++    ),
++  );
++
++  @override
++  Widget build(BuildContext context) {
++    final current = locked;
++    return PopScope(
++      canPop: !busy,
++      child: Scaffold(
++        body: DecoratedBox(
++          decoration: const BoxDecoration(gradient:LinearGradient(
++            begin:Alignment.topLeft,end:Alignment.bottomRight,
++            colors:[Color(0xFF281548),Color(0xFF100D26),Color(0xFF082333)])),
++          child: SafeArea(child: Center(child: SingleChildScrollView(
++            padding:const EdgeInsets.symmetric(horizontal:16,vertical:24),
++            child: ConstrainedBox(constraints:const BoxConstraints(maxWidth:580),
++              child:Column(mainAxisSize:MainAxisSize.min,children:[
++                const DragonSignature(height:56),
++                const SizedBox(height:28),
++                Text(current == null ? 'Qui regarde ?' : current.name,
++                  textAlign:TextAlign.center,style:const TextStyle(fontSize:26,fontWeight:FontWeight.w700,color:Colors.white)),
++                const SizedBox(height:6),
++                Text(widget.serverName,style:const TextStyle(color:Colors.white70)),
++                const SizedBox(height:22),
++                if(current==null)
++                  Wrap(spacing:12,runSpacing:12,alignment:WrapAlignment.center,
++                    children:[for(var i=0;i<profiles.length;i++) _tile(profiles[i],i)])
++                else ...[
++                  _avatar(current,profiles.indexOf(current)),
++                  const SizedBox(height:16),
++                  SizedBox(width:250,child:TextField(
++                    autofocus:true,controller:pin,enabled:!busy,obscureText:true,
++                    keyboardType:TextInputType.number,enableSuggestions:false,autocorrect:false,
++                    inputFormatters:[FilteringTextInputFormatter.digitsOnly,LengthLimitingTextInputFormatter(8)],
++                    textAlign:TextAlign.center,
++                    style:const TextStyle(color:Colors.white,letterSpacing:5),
++                    decoration:const InputDecoration(labelText:'Code PIN',labelStyle:TextStyle(color:Colors.white70),
++                      border:OutlineInputBorder()),
++                    onSubmitted:(_) => _choose(current))),
++                  const SizedBox(height:14),
++                  FilledButton(onPressed:busy ? null : () => _choose(current),
++                    style:FilledButton.styleFrom(backgroundColor:accent,foregroundColor:const Color(0xFF0A1426)),
++                    child:const Text('Valider')),
++                ],
++                if(busy) const Padding(padding:EdgeInsets.all(14),child:CircularProgressIndicator(color:accent)),
++                if(error!=null) Padding(padding:const EdgeInsets.only(top:12),
++                  child:Text(error!,textAlign:TextAlign.center,style:const TextStyle(color:Color(0xFFFFB6AD)))),
++                const SizedBox(height:12),
++                if(!busy) Wrap(alignment:WrapAlignment.center,children:[
++                  if(current==null) TextButton.icon(onPressed:_load,icon:const Icon(Icons.refresh),label:const Text('Actualiser')),
++                  TextButton(onPressed:(){
++                    if(current==null){Navigator.of(context).pop();return;}
++                    pin.clear();setState(() {locked=null;error=null;});
++                  },child:Text(current==null?'Annuler':'Autres profils')),
++                ]),
++              ]))),
++          )),
++        ),
++      ),
++    );
++  }
++}
+diff --git a/lib/ui/screens/auth/login_screen.dart b/lib/ui/screens/auth/login_screen.dart
+index c3fdbef..cb4e75c 100644
+--- a/lib/ui/screens/auth/login_screen.dart
++++ b/lib/ui/screens/auth/login_screen.dart
+@@ -588,11 +588,15 @@ class _LoginScreenState extends State<LoginScreen> {
+       });
+       return;
+     }
+-    await _sessionRepo.switchCurrentSession(
++    final switched = await _sessionRepo.switchCurrentSession(
+       serverId: authResult.serverId,
+       userId: authResult.userId,
+     );
+     if (mounted) {
++      if (!switched) {
++        context.go(Destinations.serverSelect);
++        return;
++      }
+       if (!await _passesPinCheck(authResult.userId, canResetPin: true)) {
+         if (mounted && _pinResetRefused) {
+           _finishLoginWithError(AppLocalizations.of(context).pinResetFailed);
+diff --git a/lib/ui/screens/settings/live_preview/settings_live_preview.dart b/lib/ui/screens/settings/live_preview/settings_live_preview.dart
+index f0b3b73..1237bf2 100644
+--- a/lib/ui/screens/settings/live_preview/settings_live_preview.dart
++++ b/lib/ui/screens/settings/live_preview/settings_live_preview.dart
+@@ -5,7 +5,6 @@ import 'dart:ui' show ImageFilter;
+ import 'package:custom_tv_text_field/custom_tv_text_field.dart';
+ import 'package:flutter/material.dart';
+ import 'package:flutter/services.dart' show HardwareKeyboard, KeyUpEvent;
+-import 'package:flutter_svg/flutter_svg.dart';
+ import 'package:get_it/get_it.dart';
+ import 'package:jellyfin_preference/jellyfin_preference.dart';
+ import 'package:media_kit_video/media_kit_video.dart' show SubtitleViewState;
+@@ -1774,8 +1773,8 @@ Widget _sampleTrickplayFrame(int index, {bool large = false, String? still}) {
+               child: SizedBox(
+                 width: logoSize,
+                 height: logoSize,
+-                child: SvgPicture.asset(
+-                  'assets/icons/moonfin_logo.svg',
++                child: Image.asset(
++                  'assets/icons/dragon_stream.png',
+                   fit: BoxFit.contain,
+                 ),
+               ),
+diff --git a/lib/ui/widgets/playback/loading_animation_widget.dart b/lib/ui/widgets/playback/loading_animation_widget.dart
+index e145167..d05d57a 100644
+--- a/lib/ui/widgets/playback/loading_animation_widget.dart
++++ b/lib/ui/widgets/playback/loading_animation_widget.dart
+@@ -2,7 +2,6 @@ import 'dart:math' as math;
+ 
+ import 'package:flutter/material.dart';
+ import 'package:flutter/scheduler.dart';
+-import 'package:flutter_svg/flutter_svg.dart';
+ 
+ import '../../../preference/preference_constants.dart';
+ 
+@@ -305,8 +304,8 @@ class _MoonfinLogoAnimationState extends State<MoonfinLogoAnimation>
+           child: child,
+         );
+       },
+-      child: SvgPicture.asset(
+-        'assets/icons/moonfin_logo.svg',
++      child: Image.asset(
++        'assets/icons/dragon_stream.png',
+         width: widget.size,
+         height: widget.size,
+       ),
+diff --git a/lib/ui/widgets/user_menu_dialog.dart b/lib/ui/widgets/user_menu_dialog.dart
+index bbf93df..c93fcbb 100644
+--- a/lib/ui/widgets/user_menu_dialog.dart
++++ b/lib/ui/widgets/user_menu_dialog.dart
+@@ -536,6 +536,23 @@ class _AccountDialogState extends State<_AccountDialog> {
+     );
+ 
+     return [
++      if (_sessionRepo.bonfireActive)
++        action('Changer de profil', () async {
++          final serverId = _activeServerId;
++          final userId = _activeUserId;
++          if (serverId == null || userId == null || _busy) return;
++          setState(() => _busy = true);
++          try {
++            final switched = await _sessionRepo.switchCurrentSession(serverId: serverId, userId: userId);
++            if (switched && mounted) {
++              final router = GoRouter.of(context);
++              Navigator.of(context).pop();
++              router.go('${Destinations.startup}?bootstrap=1');
++            }
++          } finally {
++            if (mounted) setState(() => _busy = false);
++          }
++        }, icon: Icons.switch_account_outlined),
+       // A remote may have no menu key to open the carousel's picture menu.
+       if (PlatformDetection.isTV && _avatarsOffered)
+         action(
+diff --git a/pubspec.yaml b/pubspec.yaml
+index d7b39f8..7d1c6de 100644
+--- a/pubspec.yaml
++++ b/pubspec.yaml
+@@ -1,7 +1,7 @@
+ name: moonfin
+ description: "Dragon Stream Mobile, based on Moonfin Core 3.2.0"
+ publish_to: 'none'
+-version: 0.0.1+1
++version: 0.0.2+2
+ 
+ moonfin:
+   beta: false
+diff --git a/test/dragon_profiles_test.dart b/test/dragon_profiles_test.dart
+new file mode 100644
+index 0000000..aff038b
+--- /dev/null
++++ b/test/dragon_profiles_test.dart
+@@ -0,0 +1,118 @@
++import 'package:dio/dio.dart';
++import 'package:flutter/material.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:moonfin/auth/models/user.dart';
++import 'package:moonfin/auth/services/bonfire.dart';
++import 'package:moonfin/auth/store/authentication_store.dart';
++import 'package:moonfin/ui/screens/auth/dragon_profiles.dart';
++import 'package:server_core/server_core.dart';
++
++const id = '00112233445566778899001122334455';
++const oldId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
++const old = 'dummy-session';
++const server = 'https://example.invalid/jellyfin';
++const device = DeviceInfo(id:'mobile', name:'Phone', appName:'Dragon Stream', appVersion:'0.0.2');
++final account = PrivateUser(id:oldId,serverId:'s',name:'Compte',accessToken:old,lastUsed:DateTime.now(),isAdministrator:true);
++final profiles = [
++  {'ProfileUserId':oldId,'ProfileName':'Adulte','RequiresPin':false},
++  {'profileUserId':id,'profileName':'Camille','requiresPin':true,'profileImage':'/plugins/profiles/image/$id?v=4'},
++];
++
++Bonfire fake({int status = 200, bool disabled = false, String confirmed = id, String me = id,
++  void Function(RequestOptions)? onRequest}) {
++  final dio = Dio();
++  dio.interceptors.add(InterceptorsWrapper(onRequest:(options,handler) {
++    onRequest?.call(options);
++    final path = options.uri.path;
++    final result = switch(path) {
++      '/jellyfin/plugins/profiles/info' => (status, <String,dynamic>{'ApiVersion':2,'Disabled':disabled}),
++      '/jellyfin/plugins/profiles/list' => (200, profiles),
++      '/jellyfin/plugins/profiles/switch' => options.data['pin']=='1234'
++        ? (200, {'JellyfinUserId':confirmed,'ActiveProfileToken':'new-session'}) : (400,{}),
++      '/jellyfin/Users/Me' => (200, {'Id':me,'Name':'AA_XX','Policy':{'IsAdministrator':false}}),
++      _ => (500,{}),
++    };
++    handler.resolve(Response(requestOptions:options, statusCode:result.$1, data:result.$2));
++  }));
++  return Bonfire(server,device,old,transport:dio);
++}
++
++void main() {
++  test('Jellyfin sans Bonfire, désactivation, erreur et redirection', () async {
++    expect(await fake(status:404).enabled(),isFalse);
++    expect(await fake(disabled:true).enabled(),isFalse);
++    await expectLater(fake(status:503).enabled(),throwsA(isA<ProfileFailure>()));
++    await expectLater(fake(status:302).enabled(),throwsA(isA<ProfileFailure>()));
++  });
++  test('Profils invalides, doublons et politique PIN manquante',(){
++    for(final data in [[],[profiles.first,profiles.first],[{'profileUserId':id,'profileName':'Nom'}]]) {
++      expect(()=>DragonProfile.parse(data),throwsA(isA<ProfileFailure>()));
++    }
++  });
++  test('Nom affiché, avatar, préfixe et jeton du bon profil',() async {
++    final calls = <RequestOptions>[];
++    final api=fake(onRequest:calls.add);
++    expect(await api.enabled(),isTrue);
++    final profile=(await api.profiles()).last;
++    expect(profile.avatar(server),startsWith('$server/plugins/profiles/image/'));
++    expect(profile.avatar(server),isNot(contains(old)));
++    final user=await api.activate('s',profile,'1234');
++    expect(user.name,'Camille');
++    expect(user.id,id);
++    expect(user.isAdministrator,isFalse);
++    expect(calls.first.headers['Authorization'],isNull);
++    expect(calls[1].headers['Authorization'],contains(old));
++    expect(calls[2].data['endPreviousSession'],isFalse);
++    expect(calls[2].data['profileId'],'00112233-4455-6677-8899-001122334455');
++    expect(calls.last.headers['Authorization'],contains('new-session'));
++    expect(calls.every((v)=>!v.followRedirects && !v.uri.toString().contains('1234')),isTrue);
++  });
++  test('Refuser les identités discordantes et les codes invalides',() async {
++    final p=DragonProfile.parse(profiles).last;
++    for(final api in [fake(confirmed:oldId),fake(me:oldId)]) {
++      await expectLater(api.activate('s',p,'1234'),throwsA(isA<ProfileFailure>()));
++    }
++    for(final bad in ['12','9999',null]) {
++      await expectLater(fake().activate('s',p,bad),throwsA(isA<ProfileFailure>()));
++    }
++  });
++  test('Déconnexion locale de l’ancien profil uniquement dans le foyer concerné',() async {
++    final store=AuthenticationStore();
++    await store.putUser(account);
++    final other=PrivateUser(id:'outside',name:'Autre',serverId:'s',accessToken:'other',lastUsed:DateTime.now());
++    await store.putUser(other);
++    final next=await fake().activate('s',DragonProfile.parse(profiles).last,'1234');
++    await store.replaceBonfireUser(account,next,{id,oldId});
++    expect(store.getUser('s',oldId),isNull);
++    expect(store.getUser('s',id)?.accessToken,'new-session');
++    expect(store.getUser('s','outside')?.accessToken,'other');
++  });
++  testWidgets('Sélection, refus du mauvais PIN puis confirmation', (tester) async {
++    tester.view.physicalSize=const Size(390,844);
++    tester.view.devicePixelRatio=1;
++    addTearDown(tester.view.resetPhysicalSize);
++    addTearDown(tester.view.resetDevicePixelRatio);
++    DragonChoice? result;
++    await tester.pumpWidget(MaterialApp(home:Builder(builder:(context)=>Scaffold(body:
++      TextButton(onPressed:() async {
++        result=await Navigator.of(context).push<DragonChoice>(MaterialPageRoute(
++          builder:(_)=>DragonProfiles(api:fake(),account:account,serverName:'Serveur')));
++      },child:const Text('Ouvrir'))))));
++    await tester.tap(find.text('Ouvrir'));
++    await tester.pumpAndSettle();
++    expect(find.text('Qui regarde ?'),findsOneWidget);
++    await tester.tap(find.text('Camille'));
++    await tester.pumpAndSettle();
++    for(final code in ['9999','1234']) {
++      await tester.enterText(find.byType(TextField),code);
++      await tester.tap(find.text('Valider'));
++      await tester.pumpAndSettle();
++      if(code=='9999'){
++        expect(result,isNull);
++        expect(find.textContaining('PIN refusé'), findsOneWidget);
++      }
++    }
++    expect(result?.user.name,'Camille');
++    expect(result?.user.isAdministrator,isFalse);
++  });
++}
