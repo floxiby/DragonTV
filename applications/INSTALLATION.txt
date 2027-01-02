@@ -1,0 +1,87 @@
+Dragon Stream · Applications 0.1.0 pour Jellyfin Web
+====================================================
+
+Le bouton TV et téléphone apparaît dans la barre supérieure près de la loupe
+pour les utilisateurs connectés. La page propose trois applications.
+  • Android TV / Google TV, APK DEV 0.7.0-alpha01 sur GitHub.
+  • Android, APK de test 0.0.3 hébergé par ton serveur.
+  • iPhone, application web 0.0.3 à ajouter à l’écran d’accueil via Safari.
+
+Le bouton et la page sont indépendants des applications. Aucune réinstallation
+sur le téléphone ou la TV n’est nécessaire pour ajouter le bouton.
+
+1. Héberger la page
+-------------------
+Cette procédure suppose que le site HTTPS de Caddy sert Jellyfin à la racine.
+Les QR codes sont créés par le navigateur sans envoyer ton domaine à un tiers.
+Le bouton s’affiche après connexion. Avec cette règle Caddy, la page, l’APK
+Android et la PWA restent accessibles à toute personne qui possède leur URL.
+Les films et profils nécessitent toujours une connexion Jellyfin. Ne mets aucun
+mot de passe ou jeton dans le dossier www.
+
+Première installation
+Décompresse le paquet dans C:\DragonStream. Vérifie que le fichier
+C:\DragonStream\www\applications\index.html existe et qu’il n’y a pas de
+sous-dossier supplémentaire. Garde le fichier .caddy en dehors de www.
+Sauvegarde le Caddyfile actif. Dans le bloc HTTPS de ton domaine Jellyfin,
+avant la règle reverse_proxy ou le bloc handle général, ajoute cette ligne.
+
+    import C:/DragonStream/dragon-stream.caddy
+
+Conserve tes autres règles, ton proxy vers Jellyfin et tes réglages d’accès.
+Adapte le chemin dans le fichier .caddy si tu utilises un autre dossier.
+
+PWA 0.0.3 déjà installée
+Sauvegarde le dossier existant. Copie uniquement www\applications dans
+C:\DragonStream\www. Si tu as conservé la configuration 0.0.3 d’origine,
+remplace aussi dragon-stream.caddy par celui du paquet. Il précise le type
+de fichier APK. Si tu as personnalisé le fichier, reporte seulement le bloc
+@apk et le header associé. Ne remplace pas ton config.json et n’ajoute pas
+deux fois la ligne import.
+
+Après modification des règles
+Dans le dossier de caddy.exe et du Caddyfile actif, lance dans PowerShell
+avec le compte et l’environnement du service la première commande, puis
+la seconde seulement si la validation réussit. Adapte les chemins au besoin.
+
+    .\caddy.exe validate --config .\Caddyfile --adapter caddyfile
+    .\caddy.exe reload --config .\Caddyfile --adapter caddyfile
+
+Vérifie Jellyfin, puis ouvre ton domaine suivi de /dragon-stream/applications/
+avec le dernier slash. Si la page ne s’ouvre pas, vérifie le chemin de www
+et la règle import avant de passer à l’étape suivante.
+
+2. Ajouter le bouton
+--------------------
+Dans le tableau de bord Jellyfin, ouvre JavaScript Injector et ajoute un script
+nommé [Dragon] Applications. Utilise UNE des deux méthodes suivantes.
+
+A. Si le champ Script URL est disponible, renseigne le chemin local
+   /dragon-stream/applications/bouton.js
+
+B. Sinon, ouvre Bouton-Applications.txt dans le Bloc-notes et copie tout son
+   contenu dans le champ JavaScript Code. Ne colle pas de balise script.
+
+Active le script et coche Requires Authentication si cette case est proposée.
+Laisse le mode module désactivé. Aucune URL externe n’est nécessaire.
+Enregistre et actualise Jellyfin Web (Ctrl + F5 sous Windows). Connecte-toi.
+Le bouton doit apparaître à côté de la loupe ou du bouton du compte.
+
+3. Contrôle et retrait
+----------------------
+Teste les trois guides et scanne les QR codes depuis un autre appareil ayant
+accès au même domaine. Si tu utilises localhost sur le PC, ouvre le domaine
+HTTPS réel avant de scanner. Le lien TV pointe vers la version indiquée.
+La première installation sur iPhone se fait dans Safari. La page propose
+l’adresse du serveur sans le chemin de la PWA, à renseigner dans l’application.
+Android 0.0.3 utilise une autre signature de test que 0.0.2. Désinstaller
+l’ancienne version supprime les réglages et téléchargements locaux.
+
+Pour retirer uniquement ce menu, désactive le script et actualise Jellyfin.
+Supprime ensuite www\applications si tu ne veux plus servir la page et l’APK.
+Laisse en place le reste de www et l’import si tu gardes la PWA.
+
+Sources et versions
+https://github.com/floxiby/DragonTV/tree/mobile/applications/applications
+https://github.com/floxiby/DragonTV/tree/mobile/0.0.3/mobile
+https://github.com/floxiby/DragonTV/tree/v0.7.0-alpha01

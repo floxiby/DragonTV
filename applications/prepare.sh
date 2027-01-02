@@ -12,3 +12,5 @@ cp applications/dragon-stream.caddy package/
 (cd "$dest" && sha256sum DragonStream-Mobile-0.0.3.apk > SHA256SUMS.txt)
 cp applications/tests/header.html preview/web/index.html
 ln -sfn ../package/www preview/dragon-stream
+cp applications/bouton.js package/Bouton-Applications.txt
+cp applications/INSTALLATION.txt package/INSTALLATION.txt

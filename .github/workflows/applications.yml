@@ -41,9 +41,14 @@ jobs:
           set -euo pipefail
           sed 's|C:/DragonStream/www|/srv/www|g' package/dragon-stream.caddy > package/fixture.caddy
           printf ':8181 {\n import /srv/fixture.caddy\n handle {\n respond "Jellyfin"\n }\n}\n' > package/Caddyfile
-          docker run -d -p 127.0.0.1:8181:8181 -v "$PWD/package:/srv:ro" caddy:2-alpine caddy run --config /srv/Caddyfile --adapter caddyfile
+          docker run --name caddy-demo -d -p 127.0.0.1:8181:8181 -v "$PWD/package:/srv:ro" caddy:2-alpine caddy run --config /srv/Caddyfile --adapter caddyfile
           root=http://127.0.0.1:8181
-          curl --retry 5 --retry-connrefused -fsSL "$root/dragon-stream/applications/" | grep -F 'Installer Dragon Stream'
+          for n in {1..20}; do
+            if curl -fsS "$root/web/" >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker logs caddy-demo
+          curl -fsSL "$root/dragon-stream/applications/" | grep -F 'Installer Dragon Stream'
           curl -fsS "$root/web/" | grep -F 'Jellyfin'
           curl -fsS "$root/dragon-stream/" | grep -F 'href="/dragon-stream/"'
           curl -fsS "$root/dragon-stream/applications/DragonStream-Mobile-0.0.3.apk" -D headers -o mobile.apk
