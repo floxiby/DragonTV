@@ -35,7 +35,7 @@ jobs:
       - name: Vérifier et décompresser la PWA
         run: |
           (cd web-package && sha256sum -c SHA256SUMS.txt)
-          unzip -q web-package/DragonStream-Mobile-0.0.3-PWA.zip
+          unzip -q web-package/DragonStream-Mobile-0.0.3-PWA.zip -x LICENSE
           bash tests/mobile/caddy.sh
           python3 -m venv .venv
           .venv/bin/pip install playwright==1.56.0
