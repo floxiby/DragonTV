@@ -1,0 +1,352 @@
+diff --git a/lib/preference/user_preferences.dart b/lib/preference/user_preferences.dart
+index f8182f3..ff5c783 100644
+--- a/lib/preference/user_preferences.dart
++++ b/lib/preference/user_preferences.dart
+@@ -15,7 +15,6 @@ import '../util/device_performance.dart';
+ import '../util/idiom/app_ui_idiom.dart';
+ import '../util/language_matching.dart';
+ import '../util/platform_detection.dart';
+-import '../preview/preview_mode.dart';
+ import 'home_rows.dart';
+ import 'home_section_config.dart';
+ import 'media_bar_style.dart';
+@@ -2689,8 +2688,7 @@ class UserPreferences extends ChangeNotifier {
+   static final navbarPosition = EnumPreference(
+     key: 'pref_navbar_position',
+     defaultValue:
+-        PlatformDetection.useMobileUi &&
+-            (!PlatformDetection.isWeb || PreviewMode.active)
++        PlatformDetection.useMobileUi
+         ? NavbarPosition.bottom
+         : NavbarPosition.top,
+     values: NavbarPosition.values,
+diff --git a/lib/ui/screens/auth/login_screen.dart b/lib/ui/screens/auth/login_screen.dart
+index cb4e75c..f2369f3 100644
+--- a/lib/ui/screens/auth/login_screen.dart
++++ b/lib/ui/screens/auth/login_screen.dart
+@@ -1068,7 +1068,7 @@ class _LoginScreenState extends State<LoginScreen> {
+   String? get _quickConnectApprovalUrl {
+     final server = _server;
+     final code = _quickConnectCode;
+-    if (PlatformDetection.isMobile ||
++    if (PlatformDetection.useMobileUi ||
+         server == null ||
+         code == null ||
+         !_quickConnectWebLink) {
+diff --git a/lib/ui/screens/playback/video_player_screen.dart b/lib/ui/screens/playback/video_player_screen.dart
+index 782953e..0f13d5b 100644
+--- a/lib/ui/screens/playback/video_player_screen.dart
++++ b/lib/ui/screens/playback/video_player_screen.dart
+@@ -4584,11 +4584,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
+                           positionStream: _state.positionStream,
+                           initialPosition: _state.position,
+                           rightInset: 24.0 +
+-                              (PlatformDetection.isMobile && !PlatformDetection.isTV
++                              (PlatformDetection.useMobileUi
+                                   ? MediaQuery.viewPaddingOf(context).right
+                                   : 0),
+                           bottomInset: MediaQuery.viewPaddingOf(context).bottom +
+-                              (PlatformDetection.isMobile && !PlatformDetection.isTV
++                              (PlatformDetection.useMobileUi
+                                   ? 16
+                                   : 24),
+                         ),
+diff --git a/lib/ui/screens/setup/setup_wizard_previews.dart b/lib/ui/screens/setup/setup_wizard_previews.dart
+index 7f7f871..f433453 100644
+--- a/lib/ui/screens/setup/setup_wizard_previews.dart
++++ b/lib/ui/screens/setup/setup_wizard_previews.dart
+@@ -259,7 +259,7 @@ Size _designSize() {
+   if (PlatformDetection.useLeanbackUi) {
+     return tvUiLogicalSize(const Size(1920, 1080));
+   }
+-  final screen = PlatformDetection.isMobile
++  final screen = PlatformDetection.useMobileUi
+       ? PlatformDetection.screenLogicalSize
+       : null;
+   if (screen != null && !screen.isEmpty) {
+diff --git a/lib/ui/widgets/bottom_nav/bottom_navbar_hub_sheet.dart b/lib/ui/widgets/bottom_nav/bottom_navbar_hub_sheet.dart
+index d5ab7b0..8e702c2 100644
+--- a/lib/ui/widgets/bottom_nav/bottom_navbar_hub_sheet.dart
++++ b/lib/ui/widgets/bottom_nav/bottom_navbar_hub_sheet.dart
+@@ -1,4 +1,8 @@
+ import 'package:flutter/material.dart';
++import 'package:get_it/get_it.dart';
++import 'package:go_router/go_router.dart';
++import '../../../auth/repositories/session_repository.dart';
++import '../../navigation/destinations.dart';
+ import 'package:moonfin_design/moonfin_design.dart';
+ 
+ import '../../../l10n/app_localizations.dart';
+@@ -48,6 +52,19 @@ Future<void> showBottomNavbarHub({
+             controller: controller,
+             theme: theme,
+             onAccount: () => then(() => showUserMenu(context)),
++            onProfile: () => then(() async {
++              final session = GetIt.instance<SessionRepository>();
++              final serverId = session.activeServerId;
++              final userId = session.activeUserId;
++              if (!session.bonfireActive || serverId == null || userId == null) return;
++              final router = GoRouter.of(context);
++              final switched = await session.switchCurrentSession(
++                serverId: serverId, userId: userId,
++              );
++              if (switched && context.mounted) {
++                router.go('${Destinations.startup}?bootstrap=1');
++              }
++            }),
+             onTile: (tile) => then(() {
+               final tab = tile.tab;
+               if (tab == BottomNavTab.libraries) {
+@@ -82,6 +99,7 @@ class _BottomNavbarHub extends StatelessWidget {
+   final BottomNavController controller;
+   final BottomNavTheme theme;
+   final VoidCallback onAccount;
++  final VoidCallback onProfile;
+   final ValueChanged<BottomNavHubTile> onTile;
+   final VoidCallback onFriends;
+   final VoidCallback onMessages;
+@@ -91,6 +109,7 @@ class _BottomNavbarHub extends StatelessWidget {
+     required this.controller,
+     required this.theme,
+     required this.onAccount,
++    required this.onProfile,
+     required this.onTile,
+     required this.onFriends,
+     required this.onMessages,
+@@ -169,6 +188,14 @@ class _BottomNavbarHub extends StatelessWidget {
+               ),
+             ],
+           ),
++          if (GetIt.instance.isRegistered<SessionRepository>() &&
++              GetIt.instance<SessionRepository>().bonfireActive)
++            _HubRow(
++              icon: Icons.switch_account_outlined,
++              label: 'Changer de profil',
++              theme: theme,
++              onTap: onProfile,
++            ),
+           if (tiles.isNotEmpty) const SizedBox(height: 16),
+           // A label that wraps to a second line grows its whole row, so the
+           // tiles next to it stay the same height.
+diff --git a/lib/ui/widgets/navigation_layout.dart b/lib/ui/widgets/navigation_layout.dart
+index 35d288c..30fa880 100644
+--- a/lib/ui/widgets/navigation_layout.dart
++++ b/lib/ui/widgets/navigation_layout.dart
+@@ -4,7 +4,6 @@ import 'package:get_it/get_it.dart';
+ 
+ import '../../preference/preference_constants.dart';
+ import '../../preference/user_preferences.dart';
+-import '../../preview/preview_mode.dart';
+ import '../../util/platform_detection.dart';
+ import '../../util/overlay_color_palette.dart';
+ import 'bottom_nav/bottom_navbar.dart';
+@@ -30,8 +29,7 @@ class NavigationLayout extends StatefulWidget {
+   final bool pinTopToolbar;
+ 
+   static bool get allowBottomNavbar =>
+-      PlatformDetection.useMobileUi &&
+-      (!PlatformDetection.isWeb || PreviewMode.active);
++      PlatformDetection.useMobileUi;
+ 
+   static List<NavbarPosition> get availableNavbarPositions => <NavbarPosition>[
+     NavbarPosition.top,
+diff --git a/lib/ui/widgets/user_menu_dialog.dart b/lib/ui/widgets/user_menu_dialog.dart
+index c93fcbb..4d9d76c 100644
+--- a/lib/ui/widgets/user_menu_dialog.dart
++++ b/lib/ui/widgets/user_menu_dialog.dart
+@@ -23,6 +23,7 @@ import '../../data/services/plugin_sync_service.dart';
+ import '../../data/services/profile_picture_service.dart';
+ import '../../data/services/server_pin_service.dart';
+ import '../../util/platform_detection.dart';
++import '../../platform/web_runtime_config.dart';
+ import '../../util/signed_in_server_features.dart';
+ import '../../util/silo_failure_message.dart';
+ import '../navigation/destinations.dart';
+@@ -562,7 +563,7 @@ class _AccountDialogState extends State<_AccountDialog> {
+         ),
+       // Phones add a user from the + at the end of the avatar row.
+       if (!compact) action(l10n.addUser, _addUser, icon: Icons.person),
+-      if (!PlatformDetection.isWeb)
++      if (!PlatformDetection.isWeb || !webRuntimeConfig.pluginMode)
+         action(l10n.selectServer, _changeServer, icon: Icons.home),
+       action(l10n.signOut, _signOutCurrent),
+       // A lone Silo household is already all signed out by "Sign out".
+diff --git a/lib/util/platform_detection.dart b/lib/util/platform_detection.dart
+index 3c0b3ec..ac225a8 100644
+--- a/lib/util/platform_detection.dart
++++ b/lib/util/platform_detection.dart
+@@ -412,7 +412,9 @@ class PlatformDetection {
+     if (_interfaceLayout == InterfaceLayout.phone) return true;
+     if (_interfaceLayout == InterfaceLayout.desktop) return false;
+     if (isDesktop) return false;
+-    if (isAndroid || isIOS) return true;
++    // WebKit can change viewport width on rotation and zoom. Keep the
++    // mobile UI on both phone targets independently of native player APIs.
++    if (_isMobilePlatformSignal) return true;
+     final size = screenLogicalSize;
+     if (size == null) return _isMobilePlatformSignal;
+     if (size.shortestSide <= 0) return _isMobilePlatformSignal;
+diff --git a/pubspec.yaml b/pubspec.yaml
+index 7d1c6de..d42f12b 100644
+--- a/pubspec.yaml
++++ b/pubspec.yaml
+@@ -1,7 +1,7 @@
+ name: moonfin
+ description: "Dragon Stream Mobile, based on Moonfin Core 3.2.0"
+ publish_to: 'none'
+-version: 0.0.2+2
++version: 0.0.3+3
+ 
+ moonfin:
+   beta: false
+diff --git a/test/dragon_mobile_parity_test.dart b/test/dragon_mobile_parity_test.dart
+new file mode 100644
+index 0000000..e88635c
+--- /dev/null
++++ b/test/dragon_mobile_parity_test.dart
+@@ -0,0 +1,25 @@
++import 'dart:ui' show Size;
++import 'package:flutter/foundation.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:moonfin/preference/preference_constants.dart';
++import 'package:moonfin/preference/user_preferences.dart';
++import 'package:moonfin/ui/widgets/navigation_layout.dart';
++import 'package:moonfin/util/platform_detection.dart';
++
++void main() {
++  testWidgets('Dragon Stream keeps the same mobile navigation on rotation', (tester) async {
++    addTearDown(tester.view.resetDevicePixelRatio);
++    addTearDown(tester.view.resetPhysicalSize);
++    tester.view.devicePixelRatio = 1;
++    for (final size in [const Size(390,844), const Size(844,390)]) {
++      tester.view.physicalSize = size;
++      expect(PlatformDetection.formFactor, 'mobile');
++      expect(NavigationLayout.availableNavbarPositions,
++          [NavbarPosition.top, NavbarPosition.left, NavbarPosition.bottom]);
++      expect(UserPreferences.navbarPosition.defaultValue, NavbarPosition.bottom);
++      for (final position in NavigationLayout.availableNavbarPositions) {
++        expect(NavigationLayout.sanitizeNavbarPosition(position), position);
++      }
++    }
++  }, variant: TargetPlatformVariant(<TargetPlatform>{TargetPlatform.android, TargetPlatform.iOS}));
++}
+diff --git a/web/dragon-worker.js b/web/dragon-worker.js
+new file mode 100644
+index 0000000..ea5b756
+--- /dev/null
++++ b/web/dragon-worker.js
+@@ -0,0 +1,22 @@
++// Do not proxy Jellyfin API requests or cache profiles, tokens, artwork or streams.
++self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
++self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
++self.addEventListener('fetch', event => {
++  const request = event.request;
++  if (request.method !== 'GET' || request.mode !== 'navigate') return;
++  const url = new URL(request.url);
++  const scope = new URL(self.registration.scope);
++  if (url.origin !== scope.origin ||
++      (url.pathname !== scope.pathname && url.pathname !== scope.pathname + 'index.html')) return;
++  event.respondWith(fetch(request).catch(() => new Response(
++    `<!doctype html><html lang="fr"><meta charset="utf-8">
++    <meta name="viewport" content="width=device-width, initial-scale=1">
++    <title>Dragon Stream</title>
++    <style>body{display:grid;place-items:center;min-height:100svh;background:#100d26;color:white;
++    margin:0;font:17px system-ui}main{text-align:center;padding:24px}a{display:inline-block;
++    margin-top:16px;border-radius:20px;padding:12px 24px;color:#100d26;text-decoration:none;
++    background:#61e6d0;font-weight:600}</style>
++    <main><strong>Dragon Stream</strong><h1>Connexion interrompue</h1>
++    <p>Vérifie ta connexion et l’accès au serveur.</p><a href="./">Réessayer</a></main></html>`,
++    {status:503,headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'}})));
++});
+diff --git a/web/flutter_bootstrap.js b/web/flutter_bootstrap.js
+index 5822a64..04f34eb 100644
+--- a/web/flutter_bootstrap.js
++++ b/web/flutter_bootstrap.js
+@@ -1,13 +1,3 @@
+ {{flutter_js}}
+ {{flutter_build_config}}
+-
+-// Fonts for characters the bundled ones don't cover ship in fonts/ next to the
+-// app (scripts/fetch-web-fonts.sh), so browsers never ask Google Fonts for them.
+-// The theme preview registers no service worker. Flutter's retired one
+-// reloads every open tab of the app when it activates.
+-_flutter.loader.load({
+-  config: { fontFallbackBaseUrl: "fonts/" },
+-  serviceWorkerSettings: window.moonfinThemePreview ? undefined : {
+-    serviceWorkerVersion: {{flutter_service_worker_version}},
+-  },
+-});
++_flutter.loader.load({config: {fontFallbackBaseUrl: "fonts/"}});
+diff --git a/web/index.html b/web/index.html
+index c8686a4..ff0ad89 100644
+--- a/web/index.html
++++ b/web/index.html
+@@ -1,5 +1,5 @@
+ <!DOCTYPE html>
+-<html lang="en">
++<html lang="fr">
+ <head>
+   <base href="$FLUTTER_BASE_HREF">
+ 
+@@ -7,13 +7,13 @@
+   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+   <meta name="description" content="Dragon Stream pour Jellyfin">
+-  <meta name="theme-color" content="#101010">
++  <meta name="theme-color" content="#100D26">
+ 
+   <meta name="mobile-web-app-capable" content="yes">
+   <meta name="apple-mobile-web-app-capable" content="yes">
+   <meta name="apple-mobile-web-app-status-bar-style" content="black">
+   <meta name="apple-mobile-web-app-title" content="Dragon Stream">
+-  <link rel="apple-touch-icon" href="icons/Icon-192.png">
++  <link rel="apple-touch-icon" href="icons/Icon-maskable-192.png">
+   <link rel="icon" type="image/png" href="favicon.png">
+ 
+   <title>Dragon Stream</title>
+@@ -73,7 +73,7 @@
+       padding: 0;
+       width: 100%;
+       height: 100%;
+-      background: #101010;
++      background: #100D26;
+       color: #ffffff;
+       font-family: "Segoe UI", "Helvetica Neue", sans-serif;
+     }
+@@ -307,6 +307,12 @@
+       });
+     })();
+   </script>
++  <script>
++    if ('serviceWorker' in navigator && !window.moonfinThemePreview) {
++      navigator.serviceWorker.register('./dragon-worker.js', {scope:'./', updateViaCache:'none'})
++        .catch(function () { console.warn('Mode hors connexion indisponible'); });
++    }
++  </script>
+   <script src="flutter_bootstrap.js" async></script>
+ </body>
+ </html>
+diff --git a/web/manifest.json b/web/manifest.json
+index 92fec12..941af5f 100644
+--- a/web/manifest.json
++++ b/web/manifest.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "Dragon Stream",
+   "short_name": "Dragon Stream",
+-  "start_url": ".",
++  "start_url": "./",
+   "display": "standalone",
+   "display_override": [
+     "standalone",
+@@ -40,5 +40,9 @@
+       "type": "image/png",
+       "purpose": "maskable"
+     }
+-  ]
++  ],
++  "id": "./",
++  "scope": "./",
++  "lang": "fr",
++  "dir": "ltr"
+ }

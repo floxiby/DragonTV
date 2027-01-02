@@ -1,0 +1,52 @@
+Dragon Stream Mobile 0.0.3 pour iPhone et Android
+================================================
+
+Sur le PC Windows hébergeant Caddy et Jellyfin
+
+1. Décompresser ce ZIP dans C:\DragonStream. Vérifier la présence de
+   C:\DragonStream\www\index.html et C:\DragonStream\dragon-stream.caddy.
+   Ne pas placer le fichier .caddy dans le dossier www.
+
+2. Sauvegarder le Caddyfile utilisé. Dans le bloc HTTPS qui dessert Jellyfin,
+   ajouter cette ligne juste avant la règle reverse_proxy ou le handle général.
+
+   import C:/DragonStream/dragon-stream.caddy
+
+   Garder les règles d'accès du site, le proxy Jellyfin et les autres sites.
+   Cette configuration vise un Jellyfin accessible à la racine du domaine.
+   Si le proxy est dans un sous-bloc, importer au niveau du site, à côté
+   du sous-bloc. Ne pas remplacer le Caddyfile complet.
+
+3. Dans le dossier de Caddy, si caddy.exe et le Caddyfile actif y sont réunis,
+   exécuter dans PowerShell la première commande puis, uniquement si elle réussit,
+   la seconde avec le même compte et les mêmes variables que le service.
+
+   .\caddy.exe validate --config .\Caddyfile --adapter caddyfile
+   .\caddy.exe reload --config .\Caddyfile --adapter caddyfile
+
+   Sinon utiliser les chemins du service existant et sa méthode de rechargement.
+   Vérifier que Jellyfin reste accessible normalement. Si nécessaire, restaurer
+   la sauvegarde, la valider puis la recharger.
+
+Sur l'iPhone
+
+4. Dans Safari, ouvrir le domaine HTTPS de Jellyfin suivi de /dragon-stream/
+   puis Partager > Sur l'écran d'accueil. Activer Ouvrir comme app web si proposé,
+   puis Ajouter. Se connecter depuis l'icône pour garder la session de la PWA.
+   Ajouter comme serveur l'adresse HTTPS de Jellyfin sans /dragon-stream/ ni /web.
+   Aucun identifiant ne doit être écrit dans les fichiers du site.
+
+Sur les deux téléphones
+
+5. Vérifier le choix de profil, les codes PIN, les affiches, la recherche,
+   la lecture, les pistes audio, les sous-titres et la reprise sur l'autre appareil
+   avec le même profil. Les réglages locaux restent propres à chaque appareil.
+   Les téléchargements vidéo hors ligne de l'APK ne sont pas disponibles sur la PWA.
+   La compatibilité des pistes dépend du navigateur et du transcodage Jellyfin.
+
+Mise à jour et retrait
+
+Remplacer le dossier www complet après sauvegarde. Fermer puis relancer l'app.
+Pour retirer la PWA du serveur, retirer la ligne import, valider et recharger Caddy.
+Code source et licence GPL de la version dérivée de Moonfin Core 3.2.0
+https://github.com/floxiby/DragonTV/tree/mobile/0.0.3/mobile
