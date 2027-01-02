@@ -1,0 +1,143 @@
+name: Dragon Stream Mobile 0.0.1
+on:
+  push:
+    branches: ['mobile/0.0.1']
+    paths: ['mobile/**', '.github/workflows/mobile.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mobile-001-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  FLUTTER_VERSION: '3.47.9'
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: Moonfin-Client/Moonfin-Core
+          ref: d0eb05edd1cef0602fbb4483dc924f878547f00c
+          path: core
+          persist-credentials: false
+      - name: Préparer les sources et les icônes
+        run: |
+          if ! command -v convert >/dev/null && ! command -v magick >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y imagemagick
+          fi
+          bash mobile/prepare.sh core
+          mkdir -p core/dragon-build/.github/workflows
+          cp -R branding mobile core/dragon-build/
+          cp .github/workflows/mobile.yml core/dragon-build/.github/workflows/
+          tar --exclude=.git -czf DragonStream-0.0.1-source.tar.gz -C core .
+      - uses: actions/upload-artifact@v6
+        with:
+          name: DragonStream-0.0.1-source
+          path: DragonStream-0.0.1-source.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+  mobile:
+    needs: source
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: Android, os: ubuntu-latest}
+          - {target: iOS, os: xcode-27}
+          - {target: Web, os: ubuntu-latest}
+          - {target: Tests, os: ubuntu-latest}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: DragonStream-0.0.1-source
+      - name: Restaurer les sources
+        run: tar -xzf DragonStream-0.0.1-source.tar.gz
+      - uses: actions/setup-java@v5
+        if: matrix.target == 'Android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Sélectionner Xcode
+        if: matrix.target == 'iOS'
+        run: |
+          if [ -d /Applications/Xcode_27.2.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
+          fi
+          xcodebuild -version
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+      - name: Dépendances et traductions
+        run: |
+          flutter pub get
+          flutter gen-l10n
+          grep -q 'Dragon Stream' lib/l10n/app_localizations_fr.dart
+      - name: Tests de connexion, liens, interface et lecture Jellyfin
+        if: matrix.target == 'Tests'
+        run: |
+          flutter test --dart-define=DISTRIBUTION_CHANNEL=apk test/dragon_mobile_test.dart test/util/server_url_test.dart test/ui/screens/auth/login_quick_connect_test.dart
+          cd packages/server_jellyfin
+          flutter pub get
+          flutter test test/jellyfin_playback_api_test.dart
+      - name: APK de test signé, sans clé TV
+        if: matrix.target == 'Android'
+        run: |
+          mkdir -p ~/.gradle dist
+          printf '%s\n' 'org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=1G -XX:ReservedCodeCacheSize=256m' 'kotlin.daemon.jvmargs=-Xmx2G' >> ~/.gradle/gradle.properties
+          flutter build apk --release --flavor mobile --dart-define=DISTRIBUTION_CHANNEL=apk
+          apk=dist/DragonStream-Mobile-0.0.1.apk
+          cp build/app/outputs/flutter-apk/app-mobile-release.apk "$apk"
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs "$apk"
+          "$tools/aapt" dump badging "$apk" > /tmp/metadata
+          head -1 /tmp/metadata
+          grep -Fq "name='fr.floxiby.dragonstream.mobile'" /tmp/metadata
+          grep -Fq "versionName='0.0.1'" /tmp/metadata
+          grep -Fq "application-label:'Dragon Stream'" /tmp/metadata
+          grep -q "launchable-activity:" /tmp/metadata
+      - name: Compiler et vérifier l’IPA non signé
+        if: matrix.target == 'iOS'
+        run: |
+          mkdir -p dist Payload
+          chmod +x ios/game_host/fetch_cores.sh ios/game_host/wrap_frameworks.sh
+          ./ios/game_host/fetch_cores.sh
+          ./ios/game_host/wrap_frameworks.sh
+          flutter build ipa --release --no-codesign --dart-define=DISTRIBUTION_CHANNEL=ios_unsigned
+          app=$(find build/ios/archive -type d -path '*/Products/Applications/*.app' -print -quit)
+          test -d "$app"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = fr.floxiby.dragonstream.mobile
+          test "$(plutil -extract CFBundleDisplayName raw "$app/Info.plist")" = 'Dragon Stream'
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = 0.0.1
+          cp -R "$app" Payload/
+          zip -qry dist/DragonStream-Mobile-0.0.1-unsigned.ipa Payload
+          unzip -tq dist/*.ipa
+      - name: Compiler la PWA autonome
+        if: matrix.target == 'Web'
+        run: |
+          flutter build web --wasm --release --no-web-resources-cdn
+          test -s build/web/main.dart.wasm
+          test -s build/web/flutter_bootstrap.js
+          grep -Fq 'Dragon Stream' build/web/manifest.json
+          mkdir dist
+          (cd build/web && zip -qr ../../dist/DragonStream-Mobile-0.0.1-Web.zip .)
+      - name: Empreintes
+        if: matrix.target != 'Tests'
+        run: |
+          cd dist
+          shasum -a 256 * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v6
+        if: matrix.target != 'Tests'
+        with:
+          name: DragonStream-0.0.1-${{ matrix.target }}
+          path: dist/
+          compression-level: 0
+          if-no-files-found: error

@@ -1,0 +1,858 @@
+diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
+index 2725367..1054bd2 100644
+--- a/android/app/build.gradle.kts
++++ b/android/app/build.gradle.kts
+@@ -3,15 +3,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+ 
+ plugins {
+     id("com.android.application")
+-    // START: FlutterFire Configuration
+-    // Applied only for a normal build. google-services.json lists clients for
+-    // the real application ids, so a test build under MOONFIN_TEST_ID_SUFFIX
+-    // (see productFlavors) would fail with "No matching client found". Skipping
+-    // it there is safe because the initializeApp call is try/caught, so a test
+-    // build just runs without push.
+-    id("com.google.gms.google-services")
+-        .apply(System.getenv("MOONFIN_TEST_ID_SUFFIX").isNullOrEmpty())
+-    // END: FlutterFire Configuration
++    // This independent build has no Firebase project.
+     id("kotlin-android")
+     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+     id("dev.flutter.flutter-gradle-plugin")
+@@ -49,8 +41,8 @@ android {
+ 
+     flavorDimensions += "device"
+     productFlavors {
+-        val baseAppId = "org.moonfin.androidtv"
+-        val baseAppName = "Moonfin"
++        val baseAppId = "fr.floxiby.dragonstream.mobile"
++        val baseAppName = "Dragon Stream"
+         // Optional application-id suffix for on-device testing, set through the
+         // environment so an unset build is byte-identical to before:
+         //   MOONFIN_TEST_ID_SUFFIX=.hwtest flutter build apk --flavor mobile --debug
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index 61a3035..2dc15fa 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -49,7 +49,7 @@
+                 <action android:name="android.intent.action.MAIN"/>
+                 <category android:name="android.intent.category.LAUNCHER"/>
+                 <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+-                <data android:scheme="moonfin"/>
++                <data android:scheme="dragonstream"/>
+             </intent-filter>
+             <!-- moonfin://item?id=... / moonfin://play?id=... / moonfin://search?query=... /
+                  moonfin://live-tv/guide / moonfin://live-tv/recordings deep links,
+@@ -58,7 +58,7 @@
+                 <action android:name="android.intent.action.VIEW"/>
+                 <category android:name="android.intent.category.DEFAULT"/>
+                 <category android:name="android.intent.category.BROWSABLE"/>
+-                <data android:scheme="moonfin"/>
++                <data android:scheme="dragonstream"/>
+             </intent-filter>
+             <!-- Keep the engine's built-in deep linking off so raw moonfin://
+                  URIs only reach DeepLinkService. -->
+diff --git a/android/app/src/main/res/values/ic_launcher_background.xml b/android/app/src/main/res/values/ic_launcher_background.xml
+index b9f789b..1aaa64f 100644
+--- a/android/app/src/main/res/values/ic_launcher_background.xml
++++ b/android/app/src/main/res/values/ic_launcher_background.xml
+@@ -1,4 +1,4 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <color name="ic_launcher_background">#0a0a0a</color>
++    <color name="ic_launcher_background">#100D26</color>
+ </resources>
+diff --git a/ios/Flutter/Shared.xcconfig b/ios/Flutter/Shared.xcconfig
+index 189dd03..fe1bd1f 100644
+--- a/ios/Flutter/Shared.xcconfig
++++ b/ios/Flutter/Shared.xcconfig
+@@ -1,7 +1,7 @@
+-MOONFIN_BUNDLE_IDENTIFIER = org.moonfin.app
+-MOONFIN_BUNDLE_DISPLAY_NAME = Moonfin
+-MOONFIN_DEVELOPMENT_TEAM = CCBYLPUSVH
+-MOONFIN_WIDGET_APP_GROUP = group.org.moonfin.app
++MOONFIN_BUNDLE_IDENTIFIER = fr.floxiby.dragonstream.mobile
++MOONFIN_BUNDLE_DISPLAY_NAME = Dragon Stream
++MOONFIN_DEVELOPMENT_TEAM =
++MOONFIN_WIDGET_APP_GROUP = group.fr.floxiby.dragonstream.mobile
+ MOONFIN_WIDGET_ENTITLEMENTS = MoonfinWidgets/MoonfinWidgets.entitlements
+ 
+ #include? "Local.xcconfig"
+diff --git a/ios/MoonfinWidgets/MoonfinWidgets.entitlements b/ios/MoonfinWidgets/MoonfinWidgets.entitlements
+index 3c80875..fb34b3b 100644
+--- a/ios/MoonfinWidgets/MoonfinWidgets.entitlements
++++ b/ios/MoonfinWidgets/MoonfinWidgets.entitlements
+@@ -4,7 +4,7 @@
+ <dict>
+ 	<key>com.apple.security.application-groups</key>
+ 	<array>
+-		<string>group.org.moonfin.app</string>
++		<string>group.fr.floxiby.dragonstream.mobile</string>
+ 	</array>
+ </dict>
+ </plist>
+diff --git a/ios/Runner.xcodeproj/project.pbxproj b/ios/Runner.xcodeproj/project.pbxproj
+index 3140780..8412562 100644
+--- a/ios/Runner.xcodeproj/project.pbxproj
++++ b/ios/Runner.xcodeproj/project.pbxproj
+@@ -46,7 +46,6 @@
+ 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
+ 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
+ 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
+-		A15C32B5159E0F929AC6DA11 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = 095D6119F29CB7DFCDDFBEC9 /* GoogleService-Info.plist */; };
+ 		A8884959C962AC28473F5A8F /* SubtitleOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1BFDAD54F78C69458FEFD17 /* SubtitleOverlay.swift */; };
+ 		AD7ADFA26C3862F20679724E /* ContinueWatchingSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1032E39F79360CD779E97D50 /* ContinueWatchingSnapshot.swift */; };
+ 		B4017AACBF56D76ED5D22E59 /* NativeApplePlayerChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09F431BFFA0E6CF94CC0C9B1 /* NativeApplePlayerChannel.swift */; };
+@@ -102,7 +101,6 @@
+ /* End PBXCopyFilesBuildPhase section */
+ 
+ /* Begin PBXFileReference section */
+-		095D6119F29CB7DFCDDFBEC9 /* GoogleService-Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; name = "GoogleService-Info.plist"; path = "Runner/GoogleService-Info.plist"; sourceTree = "<group>"; };
+ 		09F431BFFA0E6CF94CC0C9B1 /* NativeApplePlayerChannel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NativeApplePlayerChannel.swift; path = ../../../tvos/Runner/Playback/NativeApplePlayerChannel.swift; sourceTree = "<group>"; };
+ 		1032E39F79360CD779E97D50 /* ContinueWatchingSnapshot.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ContinueWatchingSnapshot.swift; sourceTree = "<group>"; };
+ 		105ECADEE7194ADE67B88037 /* SubtitleFontLocator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SubtitleFontLocator.swift; path = ../../../tvos/Runner/Playback/Aether/SubtitleFontLocator.swift; sourceTree = "<group>"; };
+@@ -287,7 +285,6 @@
+ 				331C8082294A63A400263BE5 /* RunnerTests */,
+ 				2FC26A61E1EB02E62918A416 /* Pods */,
+ 				6F0BEDB70C0FEC219EFBB3C1 /* Frameworks */,
+-				095D6119F29CB7DFCDDFBEC9 /* GoogleService-Info.plist */,
+ 				ED241F1348AD547489D7A4BA /* MoonfinWidgets */,
+ 			);
+ 			sourceTree = "<group>";
+@@ -473,7 +470,6 @@
+ 				3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */,
+ 				97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */,
+ 				97C146FC1CF9000F007C117D /* Main.storyboard in Resources */,
+-				A15C32B5159E0F929AC6DA11 /* GoogleService-Info.plist in Resources */,
+ 			);
+ 			runOnlyForDeploymentPostprocessing = 0;
+ 		};
+@@ -775,7 +771,7 @@
+ 				CURRENT_PROJECT_VERSION = 1;
+ 				GENERATE_INFOPLIST_FILE = YES;
+ 				MARKETING_VERSION = 1.0;
+-				PRODUCT_BUNDLE_IDENTIFIER = org.moonfin.app.RunnerTests;
++				PRODUCT_BUNDLE_IDENTIFIER = fr.floxiby.dragonstream.mobile.RunnerTests;
+ 				PRODUCT_NAME = "$(TARGET_NAME)";
+ 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+ 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+@@ -793,7 +789,7 @@
+ 				CURRENT_PROJECT_VERSION = 1;
+ 				GENERATE_INFOPLIST_FILE = YES;
+ 				MARKETING_VERSION = 1.0;
+-				PRODUCT_BUNDLE_IDENTIFIER = org.moonfin.app.RunnerTests;
++				PRODUCT_BUNDLE_IDENTIFIER = fr.floxiby.dragonstream.mobile.RunnerTests;
+ 				PRODUCT_NAME = "$(TARGET_NAME)";
+ 				SWIFT_VERSION = 5.0;
+ 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Runner.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Runner";
+@@ -809,7 +805,7 @@
+ 				CURRENT_PROJECT_VERSION = 1;
+ 				GENERATE_INFOPLIST_FILE = YES;
+ 				MARKETING_VERSION = 1.0;
+-				PRODUCT_BUNDLE_IDENTIFIER = org.moonfin.app.RunnerTests;
++				PRODUCT_BUNDLE_IDENTIFIER = fr.floxiby.dragonstream.mobile.RunnerTests;
+ 				PRODUCT_NAME = "$(TARGET_NAME)";
+ 				SWIFT_VERSION = 5.0;
+ 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Runner.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Runner";
+diff --git a/ios/Runner/AppDelegate.swift b/ios/Runner/AppDelegate.swift
+index 71e1226..ec05c83 100644
+--- a/ios/Runner/AppDelegate.swift
++++ b/ios/Runner/AppDelegate.swift
+@@ -444,7 +444,7 @@ private final class NativeAirPlayEventStreamHandler: NSObject, FlutterStreamHand
+           let title = values["title"] as? String,
+           let rawURL = values["destination"] as? String,
+           let destination = URLComponents(string: rawURL),
+-          destination.scheme == "moonfin", destination.host == "play" || destination.host == "item",
++          destination.scheme == "dragonstream", destination.host == "play" || destination.host == "item",
+           let url = destination.url
+     else { return nil }
+     return MoonfinWidgetItem(
+diff --git a/ios/Runner/Info.plist b/ios/Runner/Info.plist
+index e07aebe..5a5ef77 100644
+--- a/ios/Runner/Info.plist
++++ b/ios/Runner/Info.plist
+@@ -15,7 +15,7 @@
+ 	<key>CFBundleInfoDictionaryVersion</key>
+ 	<string>6.0</string>
+ 	<key>CFBundleName</key>
+-	<string>Moonfin</string>
++	<string>Dragon Stream</string>
+ 	<key>CFBundlePackageType</key>
+ 	<string>APPL</string>
+ 	<key>CFBundleShortVersionString</key>
+@@ -33,10 +33,10 @@
+ 			<key>CFBundleTypeRole</key>
+ 			<string>Viewer</string>
+ 			<key>CFBundleURLName</key>
+-			<string>org.moonfin.app</string>
++			<string>fr.floxiby.dragonstream.mobile</string>
+ 			<key>CFBundleURLSchemes</key>
+ 			<array>
+-				<string>moonfin</string>
++				<string>dragonstream</string>
+ 			</array>
+ 		</dict>
+ 	</array>
+@@ -112,19 +112,19 @@
+ 	<key>UIApplicationSupportsIndirectInputEvents</key>
+ 	<true/>
+ 	<key>NSLocalNetworkUsageDescription</key>
+-	<string>Moonfin uses your local network to find your media servers and the devices you can cast to.</string>
++	<string>Dragon Stream uses your local network to find your media servers and the devices you can cast to.</string>
+ 	<key>NSMicrophoneUsageDescription</key>
+-	<string>Moonfin needs microphone access for voice search.</string>
++	<string>Dragon Stream needs microphone access for voice search.</string>
+ 	<key>NSPhotoLibraryUsageDescription</key>
+-	<string>Moonfin only uses photos you pick yourself, like artwork you upload for your media.</string>
++	<string>Dragon Stream only uses photos you pick yourself, like artwork you upload for your media.</string>
+ 	<key>NSCameraUsageDescription</key>
+-	<string>Moonfin never uses your camera. iOS asks for this text because of a photo picker library Moonfin includes.</string>
++	<string>Dragon Stream never uses your camera. iOS asks for this text because of a photo picker library Dragon Stream includes.</string>
+ 	<key>NSLocationWhenInUseUsageDescription</key>
+-	<string>Moonfin never uses your location. iOS asks for this text because of a photo picker library Moonfin includes.</string>
++	<string>Dragon Stream never uses your location. iOS asks for this text because of a photo picker library Dragon Stream includes.</string>
+ 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+-	<string>Moonfin never uses your location. iOS asks for this text because of a photo picker library Moonfin includes.</string>
++	<string>Dragon Stream never uses your location. iOS asks for this text because of a photo picker library Dragon Stream includes.</string>
+ 	<key>NSSpeechRecognitionUsageDescription</key>
+-	<string>Moonfin needs speech recognition access for voice search.</string>
++	<string>Dragon Stream needs speech recognition access for voice search.</string>
+ 	<key>NSBonjourServices</key>
+ 	<array>
+ 		<string>_jellyfin._tcp</string>
+diff --git a/ios/Runner/Runner.entitlements b/ios/Runner/Runner.entitlements
+index f974c09..fb34b3b 100644
+--- a/ios/Runner/Runner.entitlements
++++ b/ios/Runner/Runner.entitlements
+@@ -4,13 +4,7 @@
+ <dict>
+ 	<key>com.apple.security.application-groups</key>
+ 	<array>
+-		<string>group.org.moonfin.app</string>
++		<string>group.fr.floxiby.dragonstream.mobile</string>
+ 	</array>
+-	<key>com.apple.developer.networking.multicast</key>
+-	<true/>
+-	<key>com.apple.developer.carplay-audio</key>
+-	<true/>
+-	<key>aps-environment</key>
+-	<string>development</string>
+ </dict>
+ </plist>
+diff --git a/lib/data/services/deep_link_service.dart b/lib/data/services/deep_link_service.dart
+index 58e4c90..18bdbea 100644
+--- a/lib/data/services/deep_link_service.dart
++++ b/lib/data/services/deep_link_service.dart
+@@ -5,7 +5,7 @@ import 'package:app_links/app_links.dart';
+ import '../../ui/navigation/destinations.dart';
+ import '../../util/platform_detection.dart';
+ 
+-/// Routes OS-registered `moonfin://` deep links into the app. tvOS and web
++/// Routes OS-registered `dragonstream://` deep links into the app. tvOS and web
+ /// are gated off, they have no app_links backend.
+ class DeepLinkService {
+   StreamSubscription<Uri>? _subscription;
+@@ -13,7 +13,7 @@ class DeepLinkService {
+   static bool get _enabled =>
+       !PlatformDetection.isWeb && !PlatformDetection.isAppleTV;
+ 
+-  /// Starts listening for `moonfin://` links, including the one the app was
++  /// Starts listening for `dragonstream://` links, including the one the app was
+   /// launched with. [onRoute] receives an in-app route path.
+   void startListener(void Function(String route) onRoute) {
+     if (!_enabled) return;
+@@ -34,25 +34,25 @@ class DeepLinkService {
+     _subscription = null;
+   }
+ 
+-  /// Resolves a `moonfin://` deep link into an in-app route path, or null if
++  /// Resolves a `dragonstream://` deep link into an in-app route path, or null if
+   /// the link isn't recognized.
+   ///
+   /// Recognized forms:
+-  ///  - `moonfin://item?id=<itemId>[&serverId=<serverId>][&userId=<userId>]`
+-  ///  - `moonfin://play?id=<itemId>[&serverId=<serverId>][&userId=<userId>]`
++  ///  - `dragonstream://item?id=<itemId>[&serverId=<serverId>][&userId=<userId>]`
++  ///  - `dragonstream://play?id=<itemId>[&serverId=<serverId>][&userId=<userId>]`
+   ///    (starts playback)
+-  ///  - `moonfin://home[?serverId=<serverId>][&userId=<userId>]` (opens Home,
++  ///  - `dragonstream://home[?serverId=<serverId>][&userId=<userId>]` (opens Home,
+   ///    as that user when one is given)
+-  ///  - `moonfin://search[?query=<text>]` (opens search, with the query text
++  ///  - `dragonstream://search[?query=<text>]` (opens search, with the query text
+   ///    when there is one)
+-  ///  - `moonfin://library?id=<libraryId>` (opens the library the way its
++  ///  - `dragonstream://library?id=<libraryId>` (opens the library the way its
+   ///    sidebar entry does)
+-  ///  - `moonfin://favorites` and `moonfin://settings`
+-  ///  - `moonfin://live-tv`, `moonfin://live-tv/guide` and
+-  ///    `moonfin://live-tv/recordings`, for remapping remote buttons the
++  ///  - `dragonstream://favorites` and `dragonstream://settings`
++  ///  - `dragonstream://live-tv`, `dragonstream://live-tv/guide` and
++  ///    `dragonstream://live-tv/recordings`, for remapping remote buttons the
+   ///    system keeps from apps (Guide, DVR). A plain link opens the guide, as
+   ///    the Live TV button does.
+-  ///  - `moonfin://party?server=<serverId>&code=<code>&address=<url>`, a
++  ///  - `dragonstream://party?server=<serverId>&code=<code>&address=<url>`, a
+   ///    watch party invite. The server id is the server's own, so the watch
+   ///    party link screen works out which saved server it is, if any.
+   ///
+@@ -63,7 +63,7 @@ class DeepLinkService {
+   /// link those ask for the PIN or the login rather than staying on the
+   /// signed-in user.
+   static String? routeForDeepLink(Uri uri) {
+-    if (uri.scheme != 'moonfin') return null;
++    if (uri.scheme != 'dragonstream') return null;
+     if (uri.host == 'party') {
+       final code = uri.queryParameters['code'];
+       if (code == null || code.isEmpty) return null;
+diff --git a/lib/data/services/push_messaging_service.dart b/lib/data/services/push_messaging_service.dart
+index 78c3e50..19dbdbc 100644
+--- a/lib/data/services/push_messaging_service.dart
++++ b/lib/data/services/push_messaging_service.dart
+@@ -30,6 +30,8 @@ Future<void> pushBackgroundHandler(RemoteMessage message) async {}
+ /// Firebase stays untouched until a signed-in server's plugin can deliver
+ /// push, so a phone that never meets one never contacts Google.
+ class PushMessagingService extends ChangeNotifier {
++  // No registration against the original Firebase project in this fork.
++  static bool get _enabled => false;
+   Future<void>? _startFuture;
+   String? _lastRegisteredToken;
+   bool _listenerAttached = false;
+@@ -99,7 +101,7 @@ class PushMessagingService extends ChangeNotifier {
+   /// the plugin can deliver push. Otherwise it waits for the availability
+   /// listener, which retries once a server can.
+   Future<void> registerWithCurrentToken() async {
+-    if (!PlatformDetection.isMobile) return;
++    if (!_enabled) return;
+     // A server switch reuses the same FCM token, so drop the last server's
+     // registration first and let this one get its own.
+     _setRegisteredToken(null);
+@@ -154,7 +156,7 @@ class PushMessagingService extends ChangeNotifier {
+   }
+ 
+   Future<void> _registerToken(String? token) async {
+-    if (!PlatformDetection.isMobile) return;
++    if (!_enabled) return;
+     if (token == null || token.isEmpty) {
+       debugPrint('PushMessagingService: skip register, no FCM token');
+       return;
+@@ -197,7 +199,7 @@ class PushMessagingService extends ChangeNotifier {
+   /// [deleteToken] the FCM token and the Firebase installation ID go too, so
+   /// it's only passed when no other signed-in server still sends to it.
+   Future<void> unregister({bool deleteToken = false}) async {
+-    if (!PlatformDetection.isMobile) return;
++    if (!_enabled) return;
+ 
+     final client = GetIt.instance.isRegistered<MediaServerClient>()
+         ? GetIt.instance<MediaServerClient>()
+diff --git a/lib/di/injection.dart b/lib/di/injection.dart
+index b701b04..fd31089 100644
+--- a/lib/di/injection.dart
++++ b/lib/di/injection.dart
+@@ -47,21 +47,21 @@ bool _legacyStereoAacFallbackDefaultForPlatform() {
+ }
+ 
+ String _clientName() {
+-  if (PlatformDetection.isAppleTV) return 'Moonfin for tvOS';
++  if (PlatformDetection.isAppleTV) return 'Dragon Stream tvOS';
+   if (PlatformDetection.isAndroid && PlatformDetection.isTV) {
+-    return 'Moonfin for Android TV';
++    return 'Dragon Stream Android TV';
+   }
+   if (PlatformDetection.isWeb) {
+     return webRuntimeConfig.pluginMode
+-        ? 'Moonfin for Web'
+-        : 'Moonfin on Github';
++        ? 'Dragon Stream Web'
++        : 'Dragon Stream Web';
+   }
+-  if (PlatformDetection.isAndroid) return 'Moonfin for Android';
+-  if (PlatformDetection.isIOS) return 'Moonfin for iOS';
+-  if (PlatformDetection.isMacOS) return 'Moonfin for macOS';
+-  if (PlatformDetection.isWindows) return 'Moonfin for Windows';
+-  if (PlatformDetection.isLinux) return 'Moonfin for Linux';
+-  return 'Moonfin';
++  if (PlatformDetection.isAndroid) return 'Dragon Stream Android';
++  if (PlatformDetection.isIOS) return 'Dragon Stream iOS';
++  if (PlatformDetection.isMacOS) return 'Dragon Stream macOS';
++  if (PlatformDetection.isWindows) return 'Dragon Stream Windows';
++  if (PlatformDetection.isLinux) return 'Dragon Stream Linux';
++  return 'Dragon Stream';
+ }
+ 
+ String _joinNonEmpty(List<String?> parts, String separator) {
+@@ -168,9 +168,9 @@ Future<String> _resolveAppVersion() async {
+   }
+   try {
+     final info = await pkg.PackageInfo.fromPlatform();
+-    return info.version.trim().isNotEmpty ? info.version.trim() : '0.1.0';
++    return info.version.trim().isNotEmpty ? info.version.trim() : '0.0.1';
+   } catch (_) {
+-    return '0.1.0';
++    return '0.0.1';
+   }
+ }
+ 
+diff --git a/lib/main.dart b/lib/main.dart
+index af06948..12c4d31 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -19,14 +19,12 @@ import 'background/watch_next_background.dart' as watch_next_bg;
+ import 'data/services/carplay_service.dart';
+ import 'data/services/cast/airplay_command_bridge.dart';
+ 
+-import 'package:firebase_messaging/firebase_messaging.dart';
+ 
+ import 'background/auto_download_background.dart';
+ import 'background/auto_download_background_main.dart' as auto_download_bg;
+ import 'data/services/auto_download_service.dart';
+ import 'data/services/background_download_coordinator.dart';
+ import 'data/services/download_notification_service.dart';
+-import 'data/services/push_messaging_service.dart';
+ import 'data/services/seerr_notification_service.dart';
+ import 'data/services/media_server_client_factory.dart';
+ import 'data/services/crash_report_service.dart';
+@@ -977,12 +975,6 @@ void main() async {
+ 
+   if (PlatformDetection.isMobile) {
+     SystemUi.install();
+-
+-    // Registered before runApp so a background/terminated push can be handled.
+-    // The handler itself is a no-op; the OS draws these notifications.
+-    try {
+-      FirebaseMessaging.onBackgroundMessage(pushBackgroundHandler);
+-    } catch (_) {}
+   }
+ 
+   await configureDependencies();
+diff --git a/lib/ui/screens/auth/add_server_dialog.dart b/lib/ui/screens/auth/add_server_dialog.dart
+index 113a8bc..251fad3 100644
+--- a/lib/ui/screens/auth/add_server_dialog.dart
++++ b/lib/ui/screens/auth/add_server_dialog.dart
+@@ -242,7 +242,9 @@ class _AddServerButtonState extends State<AddServerButton> {
+                           ),
+                           const SizedBox(height: 2),
+                           Text(
+-                            l10n.addServerButtonSubtitle,
++                            Localizations.localeOf(context).languageCode == 'fr'
++                                ? 'Saisir l’adresse de ton serveur Jellyfin'
++                                : l10n.serverAddress,
+                             style: TextStyle(
+                               fontSize: 13,
+                               height: 1.3,
+@@ -253,7 +255,7 @@ class _AddServerButtonState extends State<AddServerButton> {
+                       ),
+                     ),
+                     if (constraints.maxWidth >= 360)
+-                      for (final type in ServerType.values)
++                      for (final type in const [ServerType.jellyfin])
+                         Padding(
+                           padding: const EdgeInsetsDirectional.only(start: 10),
+                           child: ServerTypeIcon(
+@@ -328,7 +330,8 @@ class _AddServerDialogState extends State<AddServerDialog> {
+   @override
+   void initState() {
+     super.initState();
+-    _startedOnAddress = widget.controller.text.trim().isNotEmpty;
++    // Go straight to the editable Jellyfin address on mobile.
++    _startedOnAddress = !PlatformDetection.isTV || widget.controller.text.trim().isNotEmpty;
+     _step = _startedOnAddress ? _Step.address : _Step.choose;
+     _addressFocus.addListener(_onAddressFocusChanged);
+     _focusLater(_startedOnAddress ? _addressFocus : _firstChoiceFocus);
+@@ -753,7 +756,9 @@ class _AddServerDialogState extends State<AddServerDialog> {
+       children: [
+         _header(
+           title: l10n.connectToServer,
+-          subtitle: l10n.addServerAddressHelp,
++          subtitle: Localizations.localeOf(context).languageCode == 'fr'
++              ? 'Indique l’adresse complète de ton serveur Jellyfin, avec https:// ou http://.'
++              : l10n.addServerAddressHelp,
+           leading: _startedOnAddress
+               ? null
+               : _RoundIconButton(
+diff --git a/lib/ui/screens/auth/login_screen.dart b/lib/ui/screens/auth/login_screen.dart
+index c8dc87f..c3fdbef 100644
+--- a/lib/ui/screens/auth/login_screen.dart
++++ b/lib/ui/screens/auth/login_screen.dart
+@@ -1,3 +1,4 @@
++import '../../widgets/dragon_signature.dart';
+ import 'dart:async';
+ 
+ import 'package:custom_tv_text_field/custom_tv_text_field.dart';
+@@ -922,7 +923,7 @@ class _LoginScreenState extends State<LoginScreen> {
+         maxWidth: _quickConnectQrBeside ? 900 : 600,
+         header: Padding(
+           padding: const EdgeInsets.only(bottom: 24),
+-          child: Image.asset('assets/images/logo_and_text.png', height: 64),
++          child: DragonSignature(height: 64),
+         ),
+         footer: AnimatedContainer(
+           duration: const Duration(milliseconds: 180),
+diff --git a/lib/ui/screens/auth/server_select_screen.dart b/lib/ui/screens/auth/server_select_screen.dart
+index 15d4578..235a160 100644
+--- a/lib/ui/screens/auth/server_select_screen.dart
++++ b/lib/ui/screens/auth/server_select_screen.dart
+@@ -1,3 +1,4 @@
++import '../../widgets/dragon_signature.dart';
+ import 'dart:async';
+ 
+ import 'package:flutter/material.dart';
+@@ -267,7 +268,7 @@ class _ServerSelectScreenState extends State<ServerSelectScreen> {
+       final resolvedUserName = (currentUser.name ?? '').trim();
+       final user = PrivateUser(
+         id: resolvedUserId,
+-        name: resolvedUserName.isNotEmpty ? resolvedUserName : 'Moonfin User',
++        name: resolvedUserName.isNotEmpty ? resolvedUserName : 'Dragon Stream',
+         serverId: server.id,
+         accessToken: credentials.accessToken,
+         lastUsed: DateTime.now(),
+@@ -552,9 +553,10 @@ class _ServerSelectScreenState extends State<ServerSelectScreen> {
+     final l10n = AppLocalizations.of(context);
+ 
+     return LoginScaffold(
++      maxWidth: 520,
+       header: Padding(
+         padding: const EdgeInsets.only(bottom: 24),
+-        child: Image.asset('assets/images/logo_and_text.png', height: 80),
++        child: DragonSignature(height: 80),
+       ),
+       footer: Padding(
+         padding: const EdgeInsets.only(top: 16),
+diff --git a/lib/ui/screens/auth/startup_screen.dart b/lib/ui/screens/auth/startup_screen.dart
+index 2a15623..1474485 100644
+--- a/lib/ui/screens/auth/startup_screen.dart
++++ b/lib/ui/screens/auth/startup_screen.dart
+@@ -1,3 +1,4 @@
++import '../../widgets/dragon_signature.dart';
+ import 'package:flutter/foundation.dart';
+ import 'package:flutter/material.dart';
+ import 'package:get_it/get_it.dart';
+@@ -240,10 +241,7 @@ class _StartupScreenState extends State<StartupScreen>
+             child: Column(
+               mainAxisSize: MainAxisSize.min,
+               children: [
+-                Image.asset(
+-                  'assets/images/logo_and_text.png',
+-                  height: _isLargeScreen ? 80 : 56,
+-                ),
++                DragonSignature(height: _isLargeScreen ? 80 : 56),
+                 const SizedBox(height: 32),
+                 SizedBox(
+                   height: 24,
+diff --git a/lib/ui/widgets/dragon_signature.dart b/lib/ui/widgets/dragon_signature.dart
+new file mode 100644
+index 0000000..a7e50af
+--- /dev/null
++++ b/lib/ui/widgets/dragon_signature.dart
+@@ -0,0 +1,44 @@
++import 'package:flutter/material.dart';
++
++/// Shared by the first launch, server selection and login screens.
++class DragonSignature extends StatelessWidget {
++  const DragonSignature({super.key, this.height = 72});
++  final double height;
++
++  @override
++  Widget build(BuildContext context) {
++    return Semantics(
++      label: 'Dragon Stream',
++      image: true,
++      excludeSemantics: true,
++      child: SizedBox(
++        height: height,
++        child: FittedBox(
++          fit: BoxFit.scaleDown,
++          child: Row(
++            mainAxisSize: MainAxisSize.min,
++            children: [
++              Image.asset('assets/icons/dragon_stream.png', width: 78, height: 78),
++              const SizedBox(width: 14),
++              const Column(
++                crossAxisAlignment: CrossAxisAlignment.start,
++                mainAxisSize: MainAxisSize.min,
++                children: [
++                  Text('Dragon', style: TextStyle(
++                    letterSpacing: -1, fontSize: 33, height: 1.06,
++                    fontWeight: FontWeight.w800, color: Colors.white,
++                  )),
++                  SizedBox(height: 5),
++                  Text('STREAM', style: TextStyle(
++                    letterSpacing: 6, fontSize: 15, height: 1.2,
++                    fontWeight: FontWeight.w700, color: Color(0xFF63ECE4),
++                  )),
++                ],
++              ),
++            ],
++          ),
++        ),
++      ),
++    );
++  }
++}
+diff --git a/lib/ui/widgets/login_scaffold.dart b/lib/ui/widgets/login_scaffold.dart
+index c2a77c0..b2b90bf 100644
+--- a/lib/ui/widgets/login_scaffold.dart
++++ b/lib/ui/widgets/login_scaffold.dart
+@@ -5,7 +5,7 @@ import 'overlay_sheet.dart';
+ 
+ const _kCardRadius = 20.0;
+ const _kCardMaxWidth = 700.0;
+-const _kMoonfinCardColor = Color(0xCC111528);
++const _kMoonfinCardColor = Color(0xE6131530);
+ const _kMoonfinCardBorderColor = Color(0x33FFFFFF);
+ 
+ class LoginScaffold extends StatelessWidget {
+@@ -48,7 +48,7 @@ class LoginScaffold extends StatelessWidget {
+                     borderRadius: AppRadius.circular(_kCardRadius),
+                     border: cardBorder,
+                   ),
+-                  padding: const EdgeInsets.all(32),
++                  padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 400 ? 18 : 28),
+                   child: child,
+                 ),
+                 ?footer,
+@@ -72,7 +72,7 @@ class LoginBackdrop extends StatelessWidget {
+   Widget build(BuildContext context) {
+     final isMoonfin = ThemeRegistry.active.id == ThemeRegistry.moonfinId;
+     final gradientColors = isMoonfin
+-        ? const [Color(0xFF0a0a0a), Color(0xFF1a1a2e), Color(0xFF16213e)]
++        ? const [Color(0xFF281548), Color(0xFF100D26), Color(0xFF082333)]
+         : [
+             AppColorScheme.background,
+             AppColorScheme.surfaceVariant,
+diff --git a/lib/util/app_distribution.dart b/lib/util/app_distribution.dart
+index bc1153a..d6f4796 100644
+--- a/lib/util/app_distribution.dart
++++ b/lib/util/app_distribution.dart
+@@ -67,18 +67,6 @@ class AppDistribution {
+     }
+   }
+ 
+-  /// Whether this build prompts about updates (linking to the releases page).
+-  /// Returns false for store/managed distributions (AAB, AUR, PKG, Microsoft
+-  /// Store, signed IPA), which update through their store.
+-  static bool get supportsInAppUpdates {
+-    switch (channel) {
+-      case DistributionChannel.apk:
+-      case DistributionChannel.macosDmg:
+-      case DistributionChannel.windows:
+-      case DistributionChannel.linux:
+-        return true;
+-      default:
+-        return false;
+-    }
+-  }
++  // The upstream feed would offer a different package signed by Moonfin.
++  static bool get supportsInAppUpdates => false;
+ }
+diff --git a/pubspec.yaml b/pubspec.yaml
+index eb6b540..d7b39f8 100644
+--- a/pubspec.yaml
++++ b/pubspec.yaml
+@@ -1,7 +1,7 @@
+ name: moonfin
+-description: "Moonfin - Jellyfin & Emby media client for mobile, tablet, and desktop"
++description: "Dragon Stream Mobile, based on Moonfin Core 3.2.0"
+ publish_to: 'none'
+-version: 3.2.0+30000170
++version: 0.0.1+1
+ 
+ moonfin:
+   beta: false
+diff --git a/test/dragon_mobile_test.dart b/test/dragon_mobile_test.dart
+new file mode 100644
+index 0000000..1f514a5
+--- /dev/null
++++ b/test/dragon_mobile_test.dart
+@@ -0,0 +1,26 @@
++import 'package:flutter/material.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:moonfin/data/services/deep_link_service.dart';
++import 'package:moonfin/ui/widgets/dragon_signature.dart';
++import 'package:moonfin/util/app_distribution.dart';
++
++void main() {
++  test('No Moonfin binary updates on direct installs', () {
++    expect(AppDistribution.supportsInAppUpdates, isFalse);
++  });
++  test('Only the Dragon Stream scheme can launch a search', () {
++    expect(DeepLinkService.routeForDeepLink(Uri.parse('moonfin://search?query=film')), isNull);
++    expect(DeepLinkService.routeForDeepLink(Uri.parse('dragonstream://search?query=film')), isNotNull);
++  });
++  testWidgets('Brand fits a narrow login screen with large text', (tester) async {
++    await tester.pumpWidget(MaterialApp(
++      home: Scaffold(body: MediaQuery(
++        data: MediaQueryData(textScaler: TextScaler.linear(2)),
++        child: const Center(child: SizedBox(width: 160, child: DragonSignature())),
++      )),
++    ));
++    await tester.pumpAndSettle();
++    expect(find.bySemanticsLabel('Dragon Stream'), findsOneWidget);
++    expect(tester.takeException(), isNull);
++  });
++}
+diff --git a/web/config.json b/web/config.json
+index cb69bb5..79f17d3 100644
+--- a/web/config.json
++++ b/web/config.json
+@@ -2,8 +2,8 @@
+   "schemaVersion": 1,
+   "defaultServerUrl": null,
+   "discoveryProxyUrl": null,
+-  "enableWebRtcScan": true,
+-  "brandingName": "Moonfin",
++  "enableWebRtcScan": false,
++  "brandingName": "Dragon Stream",
+   "pluginMode": false,
+   "forcedServerUrl": null
+ }
+diff --git a/web/index.html b/web/index.html
+index 8376b00..c8686a4 100644
+--- a/web/index.html
++++ b/web/index.html
+@@ -6,17 +6,17 @@
+   <meta charset="UTF-8">
+   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+-  <meta name="description" content="Moonfin web client for self-hosted media servers">
++  <meta name="description" content="Dragon Stream pour Jellyfin">
+   <meta name="theme-color" content="#101010">
+ 
+   <meta name="mobile-web-app-capable" content="yes">
+   <meta name="apple-mobile-web-app-capable" content="yes">
+   <meta name="apple-mobile-web-app-status-bar-style" content="black">
+-  <meta name="apple-mobile-web-app-title" content="Moonfin">
++  <meta name="apple-mobile-web-app-title" content="Dragon Stream">
+   <link rel="apple-touch-icon" href="icons/Icon-192.png">
+   <link rel="icon" type="image/png" href="favicon.png">
+ 
+-  <title>Moonfin</title>
++  <title>Dragon Stream</title>
+   <link rel="manifest" href="manifest.json">
+ 
+   <script>
+@@ -111,7 +111,7 @@
+       height: 100%;
+       transform-style: preserve-3d;
+       backface-visibility: visible;
+-      animation: moonfin-logo-spin 8s linear infinite;
++      border-radius: 22%;
+     }
+ 
+     .moonfin-loader__label {
+@@ -267,12 +267,12 @@
+       <div class="moonfin-loader__logo-wrap">
+         <img
+           class="moonfin-loader__logo"
+-          src="assets/assets/icons/moonfin_logo.svg"
+-          alt="Moonfin"
+-          onerror="this.onerror=null;this.src='assets/icons/moonfin_logo.svg';"
++          src="icons/Icon-192.png"
++          alt="Dragon Stream"
++          onerror="this.onerror=null;this.src='favicon.png';"
+         >
+       </div>
+-      <div class="moonfin-loader__label">Loading Moonfin</div>
++      <div class="moonfin-loader__label">Ouverture de Dragon Stream</div>
+     </div>
+   </div>
+   <script>
+diff --git a/web/manifest.json b/web/manifest.json
+index a117ef9..92fec12 100644
+--- a/web/manifest.json
++++ b/web/manifest.json
+@@ -1,51 +1,44 @@
+ {
+-    "name": "Moonfin",
+-    "short_name": "Moonfin",
+-    "start_url": ".",
+-    "display": "standalone",
+-    "display_override": ["standalone", "window-controls-overlay"],
+-    "background_color": "#101010",
+-    "theme_color": "#00A4DC",
+-    "description": "Moonfin web client for self-hosted media servers",
+-    "orientation": "portrait-primary",
+-    "prefer_related_applications": false,
+-    "categories": ["entertainment", "video", "music"],
+-    "icons": [
+-        {
+-            "src": "icons/Icon-192.png",
+-            "sizes": "192x192",
+-            "type": "image/png"
+-        },
+-        {
+-            "src": "icons/Icon-512.png",
+-            "sizes": "512x512",
+-            "type": "image/png"
+-        },
+-        {
+-            "src": "icons/Icon-maskable-192.png",
+-            "sizes": "192x192",
+-            "type": "image/png",
+-            "purpose": "maskable"
+-        },
+-        {
+-            "src": "icons/Icon-maskable-512.png",
+-            "sizes": "512x512",
+-            "type": "image/png",
+-            "purpose": "maskable"
+-        }
+-    ],
+-    "screenshots": [
+-        {
+-            "src": "screenshots/moonfin-home.png",
+-            "sizes": "512x512",
+-            "type": "image/png",
+-            "label": "Moonfin home"
+-        },
+-        {
+-            "src": "screenshots/moonfin-library.png",
+-            "sizes": "512x512",
+-            "type": "image/png",
+-            "label": "Moonfin library"
+-        }
+-    ]
++  "name": "Dragon Stream",
++  "short_name": "Dragon Stream",
++  "start_url": ".",
++  "display": "standalone",
++  "display_override": [
++    "standalone",
++    "window-controls-overlay"
++  ],
++  "background_color": "#100D26",
++  "theme_color": "#100D26",
++  "description": "Dragon Stream pour Jellyfin",
++  "orientation": "any",
++  "prefer_related_applications": false,
++  "categories": [
++    "entertainment",
++    "video",
++    "music"
++  ],
++  "icons": [
++    {
++      "src": "icons/Icon-192.png",
++      "sizes": "192x192",
++      "type": "image/png"
++    },
++    {
++      "src": "icons/Icon-512.png",
++      "sizes": "512x512",
++      "type": "image/png"
++    },
++    {
++      "src": "icons/Icon-maskable-192.png",
++      "sizes": "192x192",
++      "type": "image/png",
++      "purpose": "maskable"
++    },
++    {
++      "src": "icons/Icon-maskable-512.png",
++      "sizes": "512x512",
++      "type": "image/png",
++      "purpose": "maskable"
++    }
++  ]
+ }
