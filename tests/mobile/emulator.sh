@@ -26,7 +26,7 @@ adb install qa19.apk
 adb shell dumpsys package "$id" > previous.txt
 grep 'versionCode=19 ' previous.txt
 sleep 5
-adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$id"
+adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$id/org.moonfin.androidtv.AppIconClassic"
 sleep 15
 adb shell pidof "$id"
 adb shell am force-stop "$id"
@@ -44,7 +44,7 @@ diff <(grep 'firstInstallTime=' previous.txt) <(grep 'firstInstallTime=' current
 test "$(adb shell stat -c %u "/data/data/$id")" = "$uid"
 adb shell cat "$check" | grep 'profil-test:fr:8Mbit'
 sleep 5
-adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$id"
+adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$id/org.moonfin.androidtv.AppIconClassic"
 sleep 15
 adb shell pidof "$id"
 adb shell cat "$check" | grep 'profil-test:fr:8Mbit'
