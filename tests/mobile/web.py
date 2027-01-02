@@ -188,16 +188,9 @@ with sync_playwright() as pw:
             page.wait_for_timeout(1500)
             page.screenshot(path=out / 'account.png')
             page.wait_for_timeout(1200)
-            placeholder = page.locator('flt-semantics-placeholder').first
-            if placeholder.count():
-                placeholder.evaluate('(node) => node.click()')
-                page.wait_for_timeout(1000)
-            switch = page.get_by_text('Changer de profil', exact=False).first
-            if switch.count()==0:
-                switch = page.locator('[aria-label*="Changer de profil"]').first
-            print('Switch profile button',switch.count())
-            assert switch.count(), 'Action Changer de profil introuvable'
-            switch.evaluate('(el) => el.click()')
+            # The compact Flutter surface uses a canvas. Activate the hub row
+            # with a touch, and verify that it asks Bonfire with the active token.
+            page.touchscreen.tap(155,469)
             page.wait_for_timeout(2000)
             page.screenshot(path=out / 'switch.png')
             assert listed == [True,True],listed
