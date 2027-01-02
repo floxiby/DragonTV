@@ -1,13 +1,13 @@
-name: Vérifier Dragon Stream Mobile 0.0.1 dans Chrome
+name: Vérifier Dragon Stream Mobile 0.0.2 dans Chrome
 on:
   push:
-    branches: ['mobile/0.0.1']
+    branches: ['mobile/0.0.2']
     paths: ['tests/mobile/**', '.github/workflows/mobile-browser.yml']
   workflow_dispatch:
     inputs:
       build_id:
         description: Numéro du run Mobile à vérifier
-        default: '53224842881'
+        default: '53283621286'
         required: true
 permissions:
   contents: read
@@ -23,13 +23,13 @@ jobs:
       - uses: actions/download-artifact@v6
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.build_id || '53224842881' }}
-          name: DragonStream-0.0.1-Web
+          run-id: ${{ inputs.build_id || '53283621286' }}
+          name: DragonStream-0.0.2-Web
           path: web-package
       - name: Vérifier et décompresser la PWA
         run: |
           (cd web-package && sha256sum -c SHA256SUMS.txt)
-          unzip -q web-package/DragonStream-Mobile-0.0.1-Web.zip -d www
+          unzip -q web-package/DragonStream-Mobile-0.0.2-Web.zip -d www
           python3 -m venv .venv
           .venv/bin/pip install playwright==1.56.0
       - name: Tester sur un serveur simulé sans identifiants
@@ -37,6 +37,6 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: DragonStream-0.0.1-Captures
+          name: DragonStream-0.0.2-Captures
           path: screens/
           if-no-files-found: warn

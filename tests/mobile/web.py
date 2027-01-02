@@ -13,7 +13,10 @@ site = f'http://127.0.0.1:{server.server_port}'
 mock = 'https://jellyfin.example.org'
 config = json.loads(Path('www/config.json').read_text())
 assert not config['forcedServerUrl'] and config['brandingName'] == 'Dragon Stream'
-calls, errors = [], []
+calls, errors, pins, listed = [], [], [], []
+approve = False
+household = dict(Id='b'*32, Name='AA_XX', ServerId='a'*32, Policy={'IsAdministrator':False})
+guest = dict(household, Id='c'*32, Name='AA_YY')
 out = Path('screens')
 out.mkdir(exist_ok=True)
 
@@ -42,7 +45,34 @@ def intercept(route):
     elif 'quickconnect/enabled' in path:
         data = True
     elif path in ('/quickconnect/initiate', '/quickconnect/connect'):
-        data = dict(Code='123456', Secret='simulated-session', Authenticated=False)
+        data = dict(Code='123456', Secret='simulated-session', Authenticated=approve and path.endswith('/connect'))
+    elif path == '/users/authenticatewithquickconnect':
+        data = dict(User=household, ServerId='a'*32, AccessToken='simulated-token')
+    elif path == '/plugins/profiles/info':
+        data = dict(Disabled=False, ApiVersion=2)
+    elif path == '/plugins/profiles/list':
+        auth = req.headers.get('authorization','')
+        listed.append(('profile-session' if listed else 'simulated-token') in auth)
+        data = [dict(ProfileUserId=household['Id'], ProfileName='Alex', RequiresPin=False),
+                dict(ProfileUserId=guest['Id'], ProfileName='Camille', RequiresPin=True)]
+    elif path == '/plugins/profiles/switch':
+        payload = req.post_data_json
+        selected = payload['profileId'].replace('-','')
+        assert not payload['endPreviousSession']
+        if selected == household['Id']:
+            assert 'pin' not in payload and 'profile-session' in req.headers.get('authorization','')
+            return route.fulfill(json=dict(JellyfinUserId=selected, ActiveProfileToken='alex-session'),headers=headers)
+        assert selected == guest['Id']
+        pins.append(payload.get('pin'))
+        if pins[-1] != '1234':
+            return route.fulfill(status=403,json={},headers=headers)
+        data = dict(JellyfinUserId=guest['Id'], ActiveProfileToken='profile-session')
+    elif path == '/users/me':
+        data = guest if 'profile-session' in str(req.headers) else household
+    elif path == '/sessions/logout':
+        return route.fulfill(status=204, headers=headers)
+    elif path.endswith('/views') or '/items' in path:
+        data = dict(Items=[], TotalRecordCount=0)
     elif 'system/ping' in path:
         data = 'Jellyfin Server'
     elif 'branding/configuration' in path:
@@ -97,6 +127,37 @@ with sync_playwright() as pw:
             page.set_viewport_size({'width':844,'height':390})
             page.wait_for_timeout(1500)
             page.screenshot(path=out / 'landscape.png')
+            page.set_viewport_size({'width':390,'height':844})
+            approve = True
+            for _ in range(30):
+                page.wait_for_timeout(500)
+                if listed:
+                    break
+            page.wait_for_timeout(1500)
+            page.screenshot(path=out / 'profiles.png')
+            assert listed == [True], calls
+            page.touchscreen.tap(262,460)
+            page.wait_for_timeout(1000)
+            page.screenshot(path=out / 'pin.png')
+            for code in ('9999', '1234'):
+                if pins:
+                    page.touchscreen.tap(195,485)
+                page.keyboard.type(code,delay=100)
+                page.keyboard.press('Enter')
+                page.wait_for_timeout(1800)
+                page.screenshot(path=out / ('refused.png' if code=='9999' else 'confirmed.png'))
+                assert pins and pins[-1] == code, pins
+                if code=='9999':
+                    assert '/sessions/logout' not in calls
+            assert '/users/me' in calls and '/sessions/logout' in calls, calls
+            page.reload(wait_until='domcontentloaded')
+            page.wait_for_timeout(7500)
+            page.screenshot(path=out / 'restart.png')
+            assert listed == [True, True], calls
+            page.touchscreen.tap(125,460)
+            page.wait_for_timeout(3500)
+            page.screenshot(path=out / 'unlocked.png')
+            assert calls.count('/plugins/profiles/switch') == 3 and calls.count('/sessions/logout') == 2, calls
         page.close()
     browser.close()
 server.shutdown()
