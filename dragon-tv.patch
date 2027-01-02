@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index 8e8b259fa9d825454128dae3d811b95c43dd15e8..5a889e145eec7e78c35d44cdcafaa3d7890e4ec9 100644
+index 8e8b259fa9d825454128dae3d811b95c43dd15e8..67bfbc197cbe591a56a2825691169309948b49f5 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -72,11 +72,11 @@ configure<ApplicationExtension> {
@@ -12,8 +12,8 @@ index 8e8b259fa9d825454128dae3d811b95c43dd15e8..5a889e145eec7e78c35d44cdcafaa3d7
          targetSdk = libs.versions.targetSdk.getInt()
 -        versionCode = gitTags.trim().lines().size
 -        versionName = gitDescribe.trim().removePrefix("v").ifBlank { "0.0.0" }
-+        versionCode = 10
-+        versionName = "0.7.0-alpha01"
++        versionCode = 11
++        versionName = "0.7.0-alpha02"
          testInstrumentationRunner = "com.github.damontecres.wholphin.test.WholphinTestRunner"
  
          buildConfigField("long", "BUILD_TIME", System.currentTimeMillis().toString())
@@ -358,6 +358,51 @@ index 26dda9082736341df55a57683a61cc67d4f57207..f02af78e6576edb9475bdb6e8663747d
                              }
  
                              SetupDestination.ServerList -> {
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/WholphinApplication.kt b/app/src/main/java/com/github/damontecres/wholphin/WholphinApplication.kt
+index 6ec9d4b4ab329180febbc77e358cddc28ad28a5c..756c9695155f767a55da208f3d0e3e4f8c36d5ee 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/WholphinApplication.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/WholphinApplication.kt
+@@ -43,7 +43,7 @@ class WholphinApplication :
+                         message: String,
+                         t: Throwable?,
+                     ) {
+-                        Log.println(priority, tag ?: "Wholphin", message)
++                        Log.println(priority, tag ?: "Dragon Stream", message)
+                     }
+                 },
+             )
+@@ -84,25 +84,22 @@ class WholphinApplication :
+                     // ReportField.BUILD_CONFIG,
+                     // ReportField.BUILD,
+                     ReportField.CUSTOM_DATA,
+-                    ReportField.LOGCAT,
+                     ReportField.PHONE_MODEL,
+                     ReportField.PRODUCT,
+                     ReportField.REPORT_ID,
+-                    ReportField.SHARED_PREFERENCES,
+                     ReportField.STACK_TRACE,
+                     ReportField.USER_COMMENT,
+                     ReportField.USER_CRASH_DATE,
+                 )
+             dialog {
+                 text =
+-                    "Wholphin has crashed! Would you like to attempt to " +
+-                    "send a crash report to your Jellyfin server?"
+-                title = "Wholphin Crash Report"
+-                positiveButtonText = "Send"
+-                negativeButtonText = "Do not send"
++                    this@WholphinApplication.getString(R.string.dragon_crash_message)
++                title = this@WholphinApplication.getString(R.string.dragon_crash_title)
++                positiveButtonText = this@WholphinApplication.getString(R.string.dragon_crash_send)
++                negativeButtonText = this@WholphinApplication.getString(R.string.dragon_crash_cancel)
+             }
+-            reportSendFailureToast = "Crash report failed to send"
+-            reportSendSuccessToast = "Sent crash report!"
++            reportSendFailureToast = this@WholphinApplication.getString(R.string.dragon_crash_failure)
++            reportSendSuccessToast = this@WholphinApplication.getString(R.string.dragon_crash_success)
+         }
+         ACRA.errorReporter.putCustomData("SDK_INT", Build.VERSION.SDK_INT.toString())
+     }
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/data/ServerRepository.kt b/app/src/main/java/com/github/damontecres/wholphin/data/ServerRepository.kt
 index 2c24c8f37d8aee0010b861ca5ea6199a7e1d72b5..67bc3065dfbd24afa61c40cc4db1dcacd81f1784 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/data/ServerRepository.kt
@@ -1326,10 +1371,10 @@ index 0000000000000000000000000000000000000000..1b17d3fb49d93d4bc2221bbc4707f517
 +}
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonPluginPages.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonPluginPages.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..12e1d01788101e6579de67e48efed60b66057f91
+index 0000000000000000000000000000000000000000..d797449f1ae3b4af1f527cf009fc9b1507947793
 --- /dev/null
 +++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonPluginPages.kt
-@@ -0,0 +1,429 @@
+@@ -0,0 +1,368 @@
 +package com.github.damontecres.wholphin.dragon
 +
 +import android.content.Intent
@@ -1357,14 +1402,15 @@ index 0000000000000000000000000000000000000000..12e1d01788101e6579de67e48efed60b
 +import androidx.compose.ui.focus.FocusRequester
 +import androidx.compose.ui.focus.focusRequester
 +import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.pluralStringResource
 +import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.style.TextOverflow
 +import androidx.compose.ui.unit.dp
 +import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 +import androidx.tv.material3.Button
 +import androidx.tv.material3.MaterialTheme
 +import androidx.tv.material3.Text
 +import com.github.damontecres.wholphin.R
-+import com.github.damontecres.wholphin.ui.components.BasicDialog
 +import com.github.damontecres.wholphin.ui.components.EditTextBox
 +import com.github.damontecres.wholphin.ui.nav.Destination
 +import com.github.damontecres.wholphin.ui.tryRequestFocus
@@ -1386,7 +1432,6 @@ index 0000000000000000000000000000000000000000..12e1d01788101e6579de67e48efed60b
 +
 +private enum class SupportTab(val title: Int) {
 +    BOARD(R.string.dragon_support_requests),
-+    SEARCH(R.string.dragon_support_search),
 +    ISSUES(R.string.dragon_support_issues),
 +}
 +
@@ -1425,22 +1470,13 @@ index 0000000000000000000000000000000000000000..12e1d01788101e6579de67e48efed60b
 +    var tab by remember(owner) { mutableStateOf(SupportTab.BOARD) }
 +    var busy by remember(owner) { mutableStateOf(false) }
 +    var error by remember(owner) { mutableStateOf<Int?>(null) }
-+    var notice by remember(owner) { mutableStateOf<Int?>(null) }
 +    var refresh by remember(owner) { mutableStateOf(0) }
 +    var board by remember(owner) { mutableStateOf<List<SupportRequest>?>(null) }
 +    var issues by remember(owner) { mutableStateOf<List<SupportIssue>?>(null) }
 +    var onlyMine by remember(owner) { mutableStateOf(false) }
-+    var categoryId by remember(owner) { mutableStateOf<String?>(null) }
-+    val category = support?.categories?.firstOrNull { it.id == categoryId } ?: support?.categories?.firstOrNull()
-+    var requestedKind by remember(owner) { mutableStateOf("movie") }
-+    val kind = requestedKind.takeIf { category?.kinds?.contains(it) == true } ?: category?.kinds?.firstOrNull() ?: "movie"
-+    var query by remember(owner) { mutableStateOf("") }
-+    var hits by remember(owner) { mutableStateOf<List<SupportHit>?>(null) }
-+    var selected by remember(owner) { mutableStateOf<SupportHit?>(null) }
-+
 +    fun <T> run(block: suspend DragonWatchApi.(WatchSession) -> T, done: (T) -> Unit) {
 +        if (busy || viewModel.service.session() != owner) return
-+        busy = true; error = null; notice = null
++        busy = true; error = null
 +        scope.launch {
 +            try { done(viewModel.service.checked(owner, block)) }
 +            catch (e: CancellationException) { throw e }
@@ -1450,23 +1486,22 @@ index 0000000000000000000000000000000000000000..12e1d01788101e6579de67e48efed60b
 +    }
 +
 +    LaunchedEffect(owner, support != null, tab, refresh) {
-+        if (support == null || tab == SupportTab.SEARCH) return@LaunchedEffect
++        if (support == null) return@LaunchedEffect
 +        busy = true; error = null
 +        try {
 +            when (tab) {
 +                SupportTab.BOARD -> board = viewModel.service.checked(owner) { supportBoard(it) }
 +                SupportTab.ISSUES -> issues = viewModel.service.checked(owner) { supportIssues(it) }
-+                SupportTab.SEARCH -> Unit
 +            }
 +        } catch (e: CancellationException) { throw e }
 +        catch (e: Exception) { error = pluginFailure(e) }
 +        finally { busy = false }
 +    }
-+    LaunchedEffect(owner) { first.tryRequestFocus() }
++    LaunchedEffect(owner, support != null) { if (support != null) first.tryRequestFocus() }
 +
 +    LazyColumn(
 +        modifier = modifier.fillMaxSize(),
-+        contentPadding = PaddingValues(start = 16.dp, end = 20.dp, top = 36.dp, bottom = 28.dp),
++        contentPadding = PaddingValues(start = 24.dp, end = 28.dp, top = 36.dp, bottom = 32.dp),
 +        verticalArrangement = Arrangement.spacedBy(12.dp),
 +    ) {
 +        item { PluginHeading(stringResource(R.string.dragon_support)) }
@@ -1475,97 +1510,49 @@ index 0000000000000000000000000000000000000000..12e1d01788101e6579de67e48efed60b
 +            return@LazyColumn
 +        }
 +        item {
-+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-+                items(SupportTab.entries) { choice ->
++            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
++                SupportTab.entries.forEach { choice ->
 +                    Button(
-+                        modifier = if (choice == SupportTab.BOARD) Modifier.focusRequester(first) else Modifier,
-+                        enabled = !busy, onClick = {
-+                            tab = choice; selected = null; error = null; notice = null
-+                        },
-+                    ) { Text((if (tab == choice) "✓ " else "") + stringResource(choice.title)) }
++                        modifier = Modifier.weight(1f).then(
++                            if (choice == SupportTab.BOARD) Modifier.focusRequester(first) else Modifier),
++                        onClick = { if (!busy) { tab = choice; error = null } },
++                    ) { Text((if (tab == choice) "✓ " else "") + stringResource(choice.title), maxLines = 1, overflow = TextOverflow.Ellipsis) }
 +                }
 +            }
 +        }
 +        if (busy) item { PluginNote(stringResource(R.string.dragon_watch_loading)) }
 +        error?.let { label -> item { Text(stringResource(label), color = MaterialTheme.colorScheme.error) } }
-+        notice?.let { label -> item { Text(stringResource(label), color = MaterialTheme.colorScheme.primary) } }
 +        when (tab) {
 +            SupportTab.BOARD -> {
++                item { PluginNote(stringResource(R.string.dragon_support_vote_hint)) }
 +                item {
-+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-+                        Button(enabled = !busy, onClick = { onlyMine = !onlyMine }) {
-+                            Text(stringResource(if (onlyMine) R.string.dragon_support_my_requests else R.string.dragon_support_all))
++                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                        Button(modifier = Modifier.weight(1f), onClick = { if (!busy) onlyMine = !onlyMine }) {
++                            Text(stringResource(if (onlyMine) R.string.dragon_support_my_requests else R.string.dragon_support_all),
++                                maxLines = 1, overflow = TextOverflow.Ellipsis)
 +                        }
-+                        Button(enabled = !busy, onClick = { refresh++ }) { Text(stringResource(R.string.dragon_control_refresh)) }
++                        Button(modifier = Modifier.weight(1f), onClick = { if (!busy) refresh++ }) {
++                            Text(stringResource(R.string.dragon_support_refresh), maxLines = 1)
++                        }
 +                    }
 +                }
 +                val rows = board.orEmpty().filter { !onlyMine || it.mine }
 +                if (!busy && board != null && rows.isEmpty()) item { PluginNote(stringResource(R.string.dragon_watch_empty)) }
 +                items(rows, key = { it.id }) { row ->
-+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-+                        Column(Modifier.weight(1f)) {
-+                            Text(row.title + if (row.year > 0) " (${row.year})" else "", style = MaterialTheme.typography.titleMedium)
-+                            PluginNote(listOfNotNull(row.category.takeIf { it.isNotBlank() }, row.trackLanguage, supportStatus(row.status),
-+                                stringResource(R.string.dragon_support_votes, row.votes)).joinToString(" · "))
-+                        }
-+                        if (!row.mine && !row.archived) {
-+                            Button(enabled = !busy, onClick = {
-+                                run({ s -> supportVote(s, row, !row.voted) }) { reply ->
-+                                    board = board?.map { if (it.id == row.id) it.copy(voted = reply.voted, votes = reply.votes) else it }
-+                                }
-+                            }) { Text(stringResource(if (row.voted) R.string.dragon_support_unvote else R.string.dragon_support_vote)) }
-+                        }
-+                    }
-+                }
-+            }
-+            SupportTab.SEARCH -> {
-+                if (category == null) {
-+                    item { PluginNote(stringResource(R.string.dragon_support_no_category)) }
-+                } else {
-+                    item {
-+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-+                            items(support.categories, key = { it.id }) { cat ->
-+                                Button(enabled = !busy, onClick = { categoryId = cat.id; hits = null; selected = null }) {
-+                                    Text((if (cat.id == category.id) "✓ " else "") + cat.name)
-+                                }
-+                            }
-+                        }
-+                    }
-+                    item {
-+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-+                            category.kinds.distinct().forEach { k ->
-+                                Button(enabled = !busy, onClick = { requestedKind = k; hits = null; selected = null }) {
-+                                    Text((if (k == kind) "✓ " else "") + stringResource(if (k == "movie") R.string.dragon_finder_movies else R.string.dragon_finder_series))
-+                                }
-+                            }
-+                        }
-+                    }
-+                    item {
-+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-+                            EditTextBox(value = query, onValueChange = { query = it.take(150); hits = null; selected = null },
-+                                modifier = Modifier.weight(1f), enabled = !busy,
-+                                placeholder = { Text(stringResource(R.string.dragon_finder_title_search)) })
-+                            Button(enabled = !busy && query.trim().length >= 2, onClick = {
-+                                selected = null; hits = null
-+                                run({ s -> supportSearch(s, category, kind, query) }) { hits = it }
-+                            }) { Text(stringResource(R.string.search)) }
-+                        }
-+                    }
-+                    if (hits?.isEmpty() == true) item { PluginNote(stringResource(R.string.dragon_watch_empty)) }
-+                    items(hits.orEmpty(), key = { it.tmdbId ?: it.imdbId ?: it.title }) { hit ->
-+                        Button(enabled = !busy, onClick = { selected = hit; error = null; notice = null }, modifier = Modifier.fillMaxWidth()) {
-+                            Text(hit.title + if (hit.year > 0) " (${hit.year})" else "")
++                    SupportVoteRow(row, busy) {
++                        run({ session -> supportVote(session, row, !row.voted) }) { reply ->
++                            board = board?.map { if (it.id == row.id) it.copy(voted = reply.voted, votes = reply.votes) else it }
 +                        }
 +                    }
 +                }
 +            }
 +            SupportTab.ISSUES -> {
 +                item {
-+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
 +                        Button(enabled = !busy, onClick = {
 +                            viewModel.navigationManager.navigateTo(Destination.DragonMediaIssue())
 +                        }) { Text(stringResource(R.string.dragon_support_global_report)) }
-+                        Button(enabled = !busy, onClick = { refresh++ }) { Text(stringResource(R.string.dragon_control_refresh)) }
++                        Button(enabled = !busy, onClick = { refresh++ }) { Text(stringResource(R.string.dragon_support_refresh)) }
 +                    }
 +                }
 +                if (!busy && issues?.isEmpty() == true) item { PluginNote(stringResource(R.string.dragon_watch_empty)) }
@@ -1579,30 +1566,27 @@ index 0000000000000000000000000000000000000000..12e1d01788101e6579de67e48efed60b
 +            }
 +        }
 +    }
-+    // Explicit, focusable confirmation; default focus is Cancel, never the mutation.
-+    val hit = selected
-+    if (hit != null && category != null) {
-+        val cancelFocus = remember(owner, hit) { FocusRequester() }
-+        BasicDialog(onDismissRequest = { if (!busy) selected = null }) {
-+            Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-+                Text(stringResource(R.string.dragon_support_confirm, hit.title), style = MaterialTheme.typography.titleLarge)
-+                if (busy) PluginNote(stringResource(R.string.dragon_watch_loading))
-+                error?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
-+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-+                    Button(modifier = Modifier.focusRequester(cancelFocus), enabled = !busy, onClick = { selected = null }) {
-+                        Text(stringResource(R.string.cancel))
-+                    }
-+                    Button(enabled = !busy, onClick = {
-+                        run({ session -> supportCreate(session, category, hit) }) {
-+                            selected = null; notice = R.string.dragon_support_sent; board = null
-+                        }
-+                    }) { Text(stringResource(R.string.dragon_support_submit)) }
-+                }
++}
++
++/** Keep the action inside the measured TV width, even for long title/category strings. */
++@Composable
++internal fun SupportVoteRow(row: SupportRequest, busy: Boolean, onVote: () -> Unit) {
++    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
++        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
++        Column(Modifier.weight(1f)) {
++            Text(row.title + if (row.year > 0) " (${row.year})" else "",
++                style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
++            Text(listOfNotNull(row.category.takeIf { it.isNotBlank() }, row.trackLanguage, supportStatus(row.status),
++                pluralStringResource(R.plurals.dragon_support_vote_count, row.votes, row.votes)).joinToString(" · "),
++                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
++                maxLines = 2, overflow = TextOverflow.Ellipsis)
++        }
++        if (!row.mine && !row.archived) {
++            Button(onClick = { if (!busy) onVote() }) {
++                Text(stringResource(if (row.voted) R.string.dragon_support_unvote else R.string.dragon_support_vote), maxLines = 1)
 +            }
-+            LaunchedEffect(Unit) { cancelFocus.tryRequestFocus() }
 +        }
 +    }
-+
 +}
 +
 +@Composable
@@ -2160,10 +2144,10 @@ index 0000000000000000000000000000000000000000..6df954cf27a8b1e75f7e8d99179b7583
 +}
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchPages.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchPages.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..44a017d3334f8ce7990c6ce68d65d1988c14c49a
+index 0000000000000000000000000000000000000000..05243cd7d57c847cecd118dabf2c65cef934525c
 --- /dev/null
 +++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchPages.kt
-@@ -0,0 +1,515 @@
+@@ -0,0 +1,517 @@
 +package com.github.damontecres.wholphin.dragon
 +
 +import androidx.compose.foundation.layout.Arrangement
@@ -2327,9 +2311,9 @@ index 0000000000000000000000000000000000000000..44a017d3334f8ce7990c6ce68d65d198
 +            item { WatchNote(stringResource(R.string.dragon_watch_unavailable)) }
 +        } else {
 +            item {
-+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-+                    val modes = FinderMode.entries.filter { if (it == FinderMode.SOLO) config.solo else config.group }
-+                    modes.forEachIndexed { index, choice ->
++                val modes = FinderMode.entries.filter { if (it == FinderMode.SOLO) config.solo else config.group }
++                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(end = 12.dp)) {
++                    itemsIndexed(modes) { index, choice ->
 +                        Button(
 +                            modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
 +                            enabled = !busy,
@@ -2344,8 +2328,8 @@ index 0000000000000000000000000000000000000000..44a017d3334f8ce7990c6ce68d65d198
 +                }
 +            }
 +            item {
-+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-+                    listOf("Movie" to R.string.dragon_finder_movies, "Series" to R.string.dragon_finder_series).forEach { (type, label) ->
++                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(end = 12.dp)) {
++                    items(listOf("Movie" to R.string.dragon_finder_movies, "Series" to R.string.dragon_finder_series)) { (type, label) ->
 +                        Button(enabled = !busy, onClick = {
 +                            if (type !in types) types = types + type
 +                            else if (types.size > 1) types = types - type
@@ -2353,8 +2337,10 @@ index 0000000000000000000000000000000000000000..44a017d3334f8ce7990c6ce68d65d198
 +                        }) { Text(selectedLabel(stringResource(label), type in types)) }
 +                    }
 +                    if (!group) {
-+                        Button(enabled = !busy, onClick = { unseen = !unseen; invalidate() }) {
-+                            Text(stringResource(if (unseen) R.string.dragon_finder_unseen else R.string.dragon_finder_all))
++                        item {
++                            Button(enabled = !busy, onClick = { unseen = !unseen; invalidate() }) {
++                                Text(stringResource(if (unseen) R.string.dragon_finder_unseen else R.string.dragon_finder_all))
++                            }
 +                        }
 +                    }
 +                }
@@ -4146,7 +4132,7 @@ index c128285ddab78c68173d6fe1923304618d4104db..5e309c0485270c3cd9060c6cc9a1dc9f
 +    }
 +}
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/components/ContextMenu.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/components/ContextMenu.kt
-index f87010d929c43181eec2a24d956f5b97e17fb4fe..b6df4a702ec98f8d7bb4a42acbd9e5d3fdad30d8 100644
+index f87010d929c43181eec2a24d956f5b97e17fb4fe..82485fb504237019863a63cef0211478b6341acf 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/components/ContextMenu.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/ui/components/ContextMenu.kt
 @@ -9,6 +9,11 @@ import androidx.compose.material.icons.filled.Delete
@@ -4227,19 +4213,67 @@ index f87010d929c43181eec2a24d956f5b97e17fb4fe..b6df4a702ec98f8d7bb4a42acbd9e5d3
      actions: ContextMenuActions,
      onChooseVersion: () -> Unit,
      onChooseTracks: (MediaStreamType) -> Unit,
-@@ -517,7 +552,32 @@ private fun buildContextMenuItems(
+@@ -517,28 +552,6 @@ private fun buildContextMenuItems(
                  },
              )
          }
 -        if (contextMenu.canRemoveContinueWatching && !watched && item.playbackPosition > Duration.ZERO) {
+-            add(
+-                DialogItem(
+-                    text = R.string.remove_continue_watching,
+-                    iconStringRes = R.string.fa_eye,
+-                    dismissOnClick = true,
+-                ) {
+-                    actions.onClickWatch.invoke(item.id, false)
+-                },
+-            )
+-        }
+-        if (contextMenu.canRemoveNextUp && item.type == BaseItemKind.EPISODE && item.data.seriesId != null) {
+-            add(
+-                DialogItem(
+-                    text = R.string.remove_next_up,
+-                    iconStringRes = R.string.fa_tag,
+-                    dismissOnClick = true,
+-                ) {
+-                    actions.onClickRemoveFromNextUp.invoke(item)
+-                },
+-            )
+-        }
+         add(
+             DialogItem(
+                 text = if (watched) R.string.mark_unwatched else R.string.mark_watched,
+@@ -652,6 +665,54 @@ private fun buildContextMenuItems(
+                 },
+             )
+         }
++        // Never substitute a destructive native removal for Watch Control's non-destructive scope.
++        if (contextMenu.canRemoveContinueWatching && !watchDetectionPending && watchControl?.resumeEnabled != true &&
++            !watched && item.playbackPosition > Duration.ZERO) {
++            add(
++                DialogItem(
++                    text = R.string.remove_continue_watching,
++                    iconStringRes = R.string.fa_eye,
++                    dismissOnClick = true,
++                ) {
++                    actions.onClickWatch.invoke(item.id, false)
++                },
++            )
++        }
++        if (contextMenu.canRemoveNextUp && !watchDetectionPending && watchControl?.nextUpEnabled != true && item.type == BaseItemKind.EPISODE && item.data.seriesId != null) {
++            add(
++                DialogItem(
++                    text = R.string.remove_next_up,
++                    iconStringRes = R.string.fa_tag,
++                    dismissOnClick = true,
++                ) {
++                    actions.onClickRemoveFromNextUp.invoke(item)
++                },
++            )
++        }
++        // Asynchronous plugin results append after the native actions.
 +        if (supportIssue) {
 +            add(DialogItem(text = R.string.dragon_support_report, iconStringRes = R.string.fa_list_ul, dismissOnClick = true) {
 +                actions.navigateTo(Destination.DragonMediaIssue(item.id))
-+            })
-+        }
-+        if (hasTrailer) {
-+            add(DialogItem(text = R.string.dragon_trailers, iconStringRes = R.string.fa_file_video, dismissOnClick = true) {
-+                actions.navigateTo(Destination.DragonTrailers(item.id))
 +            })
 +        }
 +        if (watchControl != null) {
@@ -4255,21 +4289,46 @@ index f87010d929c43181eec2a24d956f5b97e17fb4fe..b6df4a702ec98f8d7bb4a42acbd9e5d3
 +                },
 +            )
 +        }
-+        // Never substitute a destructive native removal for Watch Control's non-destructive scope.
-+        if (contextMenu.canRemoveContinueWatching && !watchDetectionPending && watchControl?.resumeEnabled != true &&
-+            !watched && item.playbackPosition > Duration.ZERO) {
-             add(
-                 DialogItem(
-                     text = R.string.remove_continue_watching,
-@@ -528,7 +588,7 @@ private fun buildContextMenuItems(
-                 },
-             )
-         }
--        if (contextMenu.canRemoveNextUp && item.type == BaseItemKind.EPISODE && item.data.seriesId != null) {
-+        if (contextMenu.canRemoveNextUp && !watchDetectionPending && watchControl?.nextUpEnabled != true && item.type == BaseItemKind.EPISODE && item.data.seriesId != null) {
-             add(
-                 DialogItem(
-                     text = R.string.remove_next_up,
++        if (hasTrailer) {
++            add(DialogItem(text = R.string.dragon_trailers, iconStringRes = R.string.fa_file_video, dismissOnClick = true) {
++                actions.navigateTo(Destination.DragonTrailers(item.id))
++            })
++        }
+     }
+ 
+ private fun buildPlayWith(
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/components/Dialogs.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/components/Dialogs.kt
+index 76b7dc7711e675c5d6acc902dc1541dbf707d720..46b28c17dc269bdfba3a5215ac010db3780a7cff 100644
+--- a/app/src/main/java/com/github/damontecres/wholphin/ui/components/Dialogs.kt
++++ b/app/src/main/java/com/github/damontecres/wholphin/ui/components/Dialogs.kt
+@@ -265,6 +265,17 @@ fun DialogPopup(
+     }
+ }
+ 
++/** Recomposition can add or remove actions after optional plugin discovery.
++ * Existing positions keep their focus requester; no stale size or out-of-range index. */
++internal class DialogFocusSlots {
++    private val slots = mutableListOf<FocusRequester>()
++    fun forSize(size: Int): List<FocusRequester> {
++        require(size >= 0)
++        while (slots.size < size) slots.add(FocusRequester())
++        return slots.take(size)
++    }
++}
++
+ @Composable
+ fun DialogPopupContent(
+     title: String,
+@@ -285,7 +296,8 @@ fun DialogPopupContent(
+         )
+         val scope = rememberCoroutineScope()
+         val listState = rememberLazyListState()
+-        val focusRequesters = remember { List(dialogItems.size) { FocusRequester() } }
++        val slots = remember { DialogFocusSlots() }
++        val focusRequesters = remember(dialogItems.size) { slots.forSize(dialogItems.size) }
+         LazyColumn(
+             state = listState,
+             modifier = Modifier,
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomePage.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomePage.kt
 index bf24ae0087e58f9e66a5d6ae6a75fdf37b081566..5ff6898fa375b9704e3485296529ecd09bed463f 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/main/HomePage.kt
@@ -5153,7 +5212,7 @@ index 63789d6ce8a94447eff49b6c52522cf47e529dae..de079a9da4e93ecb78e31e10824a3cef
              HomeSettingsPage(preferences, modifier)
          }
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/nav/NavDrawer.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/nav/NavDrawer.kt
-index 100b6cafb1cc252ceca65dbd4604b78a47aca377..16544d1d68395155e9fad1b8445373964b54a39e 100644
+index 100b6cafb1cc252ceca65dbd4604b78a47aca377..eb7f013d6aaac816ab7a386e92ced94721829994 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/nav/NavDrawer.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/ui/nav/NavDrawer.kt
 @@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateIntOffsetAsState
@@ -5334,7 +5393,8 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..16544d1d68395155e9fad1b844537396
          drawerState.setValue(DrawerValue.Open)
 -        focusRequester.requestFocus()
 +        homeFocusRequester.tryRequestFocus()
-+    }
+     }
+-    val serviceState by viewModel.serviceState.collectAsState()
 +    val rawServiceState by viewModel.serviceState.collectAsState()
 +    val serviceState = rawServiceState.forUser(server.id, user.id)
 +    val watchViewModel: DragonWatchViewModel = hiltViewModel()
@@ -5342,8 +5402,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..16544d1d68395155e9fad1b844537396
 +    val watchAvailability by watchViewModel.availability.collectAsState()
 +    val watchOwner = WatchSession.from(watchActive)?.takeIf {
 +        it.serverId == server.id && it.userId == user.id && it.token == user.accessToken
-     }
--    val serviceState by viewModel.serviceState.collectAsState()
++    }
 +    val watch = watchAvailability.forSession(watchOwner)
      val state by viewModel.state.collectAsState()
      val moreExpanded = state.moreExpanded
@@ -5634,13 +5693,27 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..16544d1d68395155e9fad1b844537396
 +                                    icon = Icons.Default.Info,
 +                                    selected = selectedIndex == MEDIA_SUPPORT_INDEX,
 +                                    drawerOpen = isOpen,
++                                    onClick = {
++                                        viewModel.setIndex(MEDIA_SUPPORT_INDEX)
++                                        viewModel.navigationManager.navigateToFromDrawer(Destination.DragonMediaSupport)
++                                    },
++                                )
++                            }
++                        }
++                        if (watch.wrapped != null) {
++                            item(key = "dragon-wrapped") {
++                                IconNavItem(
++                                    text = stringResource(R.string.dragon_wrapped),
++                                    icon = Icons.Default.Info,
++                                    selected = selectedIndex == WRAPPED_INDEX,
++                                    drawerOpen = isOpen,
                                      onClick = {
 -                                        viewModel.onClickDrawerItem(
 -                                            adjustedIndex,
 -                                            it,
 -                                        )
-+                                        viewModel.setIndex(MEDIA_SUPPORT_INDEX)
-+                                        viewModel.navigationManager.navigateToFromDrawer(Destination.DragonMediaSupport)
++                                        viewModel.setIndex(WRAPPED_INDEX)
++                                        viewModel.navigationManager.navigateToFromDrawer(Destination.DragonWrapped)
                                      },
 -                                    containerColor =
 -                                        if (isOpen) {
@@ -5660,20 +5733,6 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..16544d1d68395155e9fad1b844537396
                          }
 -                        item {
 -                            val interactionSource = remember { MutableInteractionSource() }
-+                        if (watch.wrapped != null) {
-+                            item(key = "dragon-wrapped") {
-+                                IconNavItem(
-+                                    text = stringResource(R.string.dragon_wrapped),
-+                                    icon = Icons.Default.Info,
-+                                    selected = selectedIndex == WRAPPED_INDEX,
-+                                    drawerOpen = isOpen,
-+                                    onClick = {
-+                                        viewModel.setIndex(WRAPPED_INDEX)
-+                                        viewModel.navigationManager.navigateToFromDrawer(Destination.DragonWrapped)
-+                                    },
-+                                )
-+                            }
-+                        }
 +                        item(key = "dragon-settings") {
                              IconNavItem(
                                  text = stringResource(R.string.settings),
@@ -5693,7 +5752,39 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..16544d1d68395155e9fad1b844537396
                              )
                          }
                      }
-@@ -579,6 +587,7 @@ fun NavigationDrawerScope.ProfileIcon(
+@@ -545,17 +553,24 @@ fun NavDrawer(
+         Box(
+             modifier = Modifier.fillMaxSize(),
+         ) {
+-            // Drawer content
++            // Plugin action screens must always be measured in the remaining viewport.
++            // Translating a full-width page would push its right-hand actions off screen.
++            val boundedPluginPage = destination == Destination.DragonMediaSupport ||
++                destination == Destination.DragonWatchFinder || destination == Destination.DragonWatchControl ||
++                destination == Destination.DragonWrapped
++            val contentModifier = if (boundedPluginPage) {
++                Modifier.fillMaxSize().padding(
++                    start = closedDrawerWidth + 8.dp + with(density) { offset.x.coerceAtLeast(0).toDp() },
++                    end = 16.dp,
++                )
++            } else {
++                Modifier.fillMaxSize().offset { offset }.padding(start = closedDrawerWidth + 8.dp, end = 16.dp)
++            }
+             DestinationContent(
+                 destination = destination,
+                 preferences = preferences,
+                 onClearBackdrop = onClearBackdrop,
+-                modifier =
+-                    Modifier
+-                        .fillMaxSize()
+-                        .offset {
+-                            offset
+-                        }.padding(start = closedDrawerWidth + 8.dp, end = 16.dp),
++                modifier = contentModifier,
+             )
+             if (preferences.appPreferences.interfacePreferences.showClock) {
+                 TimeDisplay()
+@@ -579,6 +594,7 @@ fun NavigationDrawerScope.ProfileIcon(
          modifier = modifier,
          selected = false,
          onClick = onClick,
@@ -5701,7 +5792,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..16544d1d68395155e9fad1b844537396
          leadingContent = {
              UserIconCardImage(
                  id = user.id,
-@@ -590,7 +599,8 @@ fun NavigationDrawerScope.ProfileIcon(
+@@ -590,7 +606,8 @@ fun NavigationDrawerScope.ProfileIcon(
          },
          supportingContent = {
              Text(
@@ -5711,7 +5802,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..16544d1d68395155e9fad1b844537396
                  maxLines = 1,
              )
          },
-@@ -598,7 +608,7 @@ fun NavigationDrawerScope.ProfileIcon(
+@@ -598,7 +615,7 @@ fun NavigationDrawerScope.ProfileIcon(
      ) {
          Text(
              modifier = Modifier.enableMarquee(focused),
@@ -5720,7 +5811,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..16544d1d68395155e9fad1b844537396
              maxLines = 1,
          )
      }
-@@ -618,8 +628,9 @@ fun NavigationDrawerScope.IconNavItem(
+@@ -618,8 +635,9 @@ fun NavigationDrawerScope.IconNavItem(
      val focused by interactionSource.collectIsFocusedAsState()
      NavigationDrawerItem(
          modifier = modifier,
@@ -5731,7 +5822,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..16544d1d68395155e9fad1b844537396
          leadingContent = {
              val color = navItemColor(selected, focused, drawerOpen)
              Icon(
-@@ -693,12 +704,9 @@ fun NavigationDrawerScope.NavItem(
+@@ -693,12 +711,9 @@ fun NavigationDrawerScope.NavItem(
      val focused by interactionSource.collectIsFocusedAsState()
      NavigationDrawerItem(
          modifier = modifier,
@@ -5746,7 +5837,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..16544d1d68395155e9fad1b844537396
          leadingContent = {
              val color = navItemColor(selected, focused, drawerOpen)
              Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-@@ -742,61 +750,29 @@ fun NavigationDrawerScope.NavItem(
+@@ -742,61 +757,29 @@ fun NavigationDrawerScope.NavItem(
      }
  }
  
@@ -7294,12 +7385,112 @@ index d3248935a4e51e4ed74a20ba727f31658a5ef7ca..4e291b0b95845bf8fb364d6342a1e041
              }
          }
      }
+diff --git a/app/src/main/res/values-cs/strings.xml b/app/src/main/res/values-cs/strings.xml
+index 7de6e9aced9c86817b280d5af9a95ffe6c12e03b..acecb87394e0823a20c6a3d7593065962db35510 100644
+--- a/app/src/main/res/values-cs/strings.xml
++++ b/app/src/main/res/values-cs/strings.xml
+@@ -489,8 +489,8 @@
+     <string name="content_scale_fill">Vyplnit</string>
+     <string name="content_scale_fill_width">Vyplnit šířku</string>
+     <string name="content_scale_fill_height">Vyplnit výšku</string>
+-    <string name="display_preset_default">Výchozí předvolba Wholphin</string>
+-    <string name="display_preset_compact">Wholphin kompaktní</string>
++    <string name="display_preset_default">Výchozí předvolba Dragon Stream</string>
++    <string name="display_preset_compact">Dragon Stream kompaktní</string>
+     <string name="display_preset_series_thumb">Obrázky náhledů seriálů</string>
+     <string name="display_preset_episode_thumbnails">Obrázky náhledů epizod</string>
+     <string name="volume_lowest">Nejnižší</string>
+diff --git a/app/src/main/res/values-da/strings.xml b/app/src/main/res/values-da/strings.xml
+index 870d8c853063941fba5df1798a9e1f7c544acad0..e1ed62f16a4a4730e03e4865291de93e52f1c8c4 100644
+--- a/app/src/main/res/values-da/strings.xml
++++ b/app/src/main/res/values-da/strings.xml
+@@ -538,8 +538,8 @@
+     <string name="content_scale_fill">Fyld</string>
+     <string name="content_scale_fill_width">Fyld bredde</string>
+     <string name="content_scale_fill_height">Fyld højde</string>
+-    <string name="display_preset_default">Wholphin-standard</string>
+-    <string name="display_preset_compact">Wholphin kompakt</string>
++    <string name="display_preset_default">Dragon Stream-standard</string>
++    <string name="display_preset_compact">Dragon Stream kompakt</string>
+     <string name="display_preset_series_thumb">Seriens miniaturebilleder</string>
+     <string name="display_preset_episode_thumbnails">Episode-miniaturebilleder</string>
+     <string name="volume_lowest">Laveste</string>
+@@ -637,7 +637,7 @@
+     <string name="select_all">Vælg alle</string>
+     <string name="separate_types">Adskil typer</string>
+     <string name="prefer_logos">Foretræk logoer som titler</string>
+-    <string name="updated_toast">Wholphin er opdateret til %s</string>
++    <string name="updated_toast">Dragon Stream er opdateret til %s</string>
+     <string name="remove_continue_watching">Fjern fra Fortsæt med at se</string>
+     <string name="remove_next_up">Fjern serien fra Næste</string>
+     <string name="view_removed_next_up">Vis serier fjernet fra Næste</string>
+diff --git a/app/src/main/res/values-de/strings.xml b/app/src/main/res/values-de/strings.xml
+index c23c136aa6bf89f965d74581d57ca647c2fd9254..1f6d915ca6435c33650b37f9966d4202ac329c70 100644
+--- a/app/src/main/res/values-de/strings.xml
++++ b/app/src/main/res/values-de/strings.xml
+@@ -511,8 +511,8 @@
+     <string name="animate">Animieren</string>
+     <string name="content_scale_fill_width">Breite ausfüllen</string>
+     <string name="content_scale_fill_height">Höhe ausfüllen</string>
+-    <string name="display_preset_default">Wholphin Standard</string>
+-    <string name="display_preset_compact">Wholphin Kompakt</string>
++    <string name="display_preset_default">Dragon Stream Standard</string>
++    <string name="display_preset_compact">Dragon Stream Kompakt</string>
+     <string name="volume_lowest">Niedrigste</string>
+     <string name="volume_low">Niedrig</string>
+     <string name="volume_medium">Mittel</string>
+@@ -580,7 +580,7 @@
+     <string name="continue_string">Fortfahren</string>
+     <string name="separate_types">Verschiedene Arten</string>
+     <string name="prefer_logos">Bevorzugt Logo statt Titel anzeigen</string>
+-    <string name="updated_toast">Wholphin aktualisiert auf %s</string>
++    <string name="updated_toast">Dragon Stream aktualisiert auf %s</string>
+     <string name="remove_continue_watching">Von \"Weiterschauen\" entfernen</string>
+     <string name="remove_next_up">Serie aus \"Als Nächstes anschauen\" entfernen</string>
+     <string name="view_more">Mehr anzeigen</string>
+diff --git a/app/src/main/res/values-es/strings.xml b/app/src/main/res/values-es/strings.xml
+index c256d4196e5438d5c20d17aec88fb1d7d2099cbd..508d1db6f10cba2fd43907a694ee7a50d11324d8 100644
+--- a/app/src/main/res/values-es/strings.xml
++++ b/app/src/main/res/values-es/strings.xml
+@@ -599,7 +599,7 @@
+     <string name="remove_from_queue">Eliminar de la cola</string>
+     <string name="separate_types">Separar por tipos</string>
+     <string name="prefer_logos">Preferir logotipos para los títulos</string>
+-    <string name="updated_toast">Wholphin se ha actualizado a la versión %s</string>
++    <string name="updated_toast">Dragon Stream se ha actualizado a la versión %s</string>
+     <string name="view_more">Ver más</string>
+     <string name="discover_tv">Descubrir series</string>
+     <string name="discover_movies">Descubrir películas</string>
+diff --git a/app/src/main/res/values-et/strings.xml b/app/src/main/res/values-et/strings.xml
+index 90a829bbb67d9f5c4ea7711f32242fc2e51797e2..e46395615f0fbd24153a3d758eb1ca163da2e7eb 100644
+--- a/app/src/main/res/values-et/strings.xml
++++ b/app/src/main/res/values-et/strings.xml
+@@ -535,8 +535,8 @@
+     <string name="content_scale_fill">Täida</string>
+     <string name="content_scale_fill_width">Täida laiuses</string>
+     <string name="content_scale_fill_height">Täida kõrguses</string>
+-    <string name="display_preset_default">Wholphini vaikeseadistus</string>
+-    <string name="display_preset_compact">Wholphini kompaktne vaade</string>
++    <string name="display_preset_default">Dragon Streami vaikeseadistus</string>
++    <string name="display_preset_compact">Dragon Streami kompaktne vaade</string>
+     <string name="display_preset_series_thumb">Sarja pisipildid</string>
+     <string name="display_preset_episode_thumbnails">Osa pisipildid</string>
+     <string name="volume_lowest">Vaikseim</string>
+@@ -580,7 +580,7 @@
+     <string name="continue_string">Jätka</string>
+     <string name="separate_types">Eraldi tüübid</string>
+     <string name="prefer_logos">Pealkirjade puhul eelista logode kuvamist</string>
+-    <string name="updated_toast">Wholphin on uuendatud versioonini %s</string>
++    <string name="updated_toast">Dragon Stream on uuendatud versioonini %s</string>
+     <string name="remove_continue_watching">Eemalda „Jätka vaatamist“ valikust</string>
+     <string name="remove_next_up">Eemalda sari valikust „Järgmisena esitamisel“</string>
+     <string name="view_removed_next_up">Vaata sarja, mis sai eemaldatud valikust „Järgmisena esitamisel“</string>
 diff --git a/app/src/main/res/values-fr/dragon_strings.xml b/app/src/main/res/values-fr/dragon_strings.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..5644fe997796f52041beef6c476c9c6fcd43783d
+index 0000000000000000000000000000000000000000..68bc6c1012eeb6e27d4efb0d000c7fd6148439f2
 --- /dev/null
 +++ b/app/src/main/res/values-fr/dragon_strings.xml
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,163 @@
 +<resources>
 +    <string name="dragon_who_watches">Qui regarde ?</string>
 +    <string name="dragon_other_account">Changer de compte</string>
@@ -7350,7 +7541,7 @@ index 0000000000000000000000000000000000000000..5644fe997796f52041beef6c476c9c6f
 +    <string name="dragon_watch_error">Le plugin ne répond pas correctement. Vérifiez le serveur et sa version.</string>
 +    <string name="dragon_watch_loading">Chargement…</string>
 +    <string name="dragon_watch_empty">Aucun résultat.</string>
-+    <string name="dragon_finder">Watch Finder</string>
++    <string name="dragon_finder">Que regarder ?</string>
 +    <string name="dragon_finder_random">Au hasard</string>
 +    <string name="dragon_finder_group">Ensemble</string>
 +    <string name="dragon_finder_affinity">Affinités</string>
@@ -7405,10 +7596,10 @@ index 0000000000000000000000000000000000000000..5644fe997796f52041beef6c476c9c6f
 +    <string name="dragon_menu_empty">Aucune bibliothèque ni entrée facultative disponible.</string>
 +    <string name="dragon_menu_move_up">Déplacer vers le haut</string>
 +    <string name="dragon_menu_move_down">Déplacer vers le bas</string>
-+    <string name="dragon_support">Media Support</string>
-+    <string name="dragon_support_requests">Demandes</string>
++    <string name="dragon_support">Demandes et signalements</string>
++    <string name="dragon_support_requests">Votes</string>
 +    <string name="dragon_support_search">Demander un contenu</string>
-+    <string name="dragon_support_issues">Mes signalements</string>
++    <string name="dragon_support_issues">Signalements</string>
 +    <string name="dragon_support_pending">En attente</string>
 +    <string name="dragon_support_accepted">Acceptée</string>
 +    <string name="dragon_support_refused">Refusée</string>
@@ -7418,10 +7609,13 @@ index 0000000000000000000000000000000000000000..5644fe997796f52041beef6c476c9c6f
 +    <string name="dragon_support_resolved">Résolu</string>
 +    <string name="dragon_support_unknown">État inconnu</string>
 +    <string name="dragon_support_my_requests">Mes demandes</string>
-+    <string name="dragon_support_all">Toutes les demandes</string>
-+    <string name="dragon_support_votes">%1$d votes</string>
++    <string name="dragon_support_all">Toutes</string>
++    <plurals name="dragon_support_vote_count">
++        <item quantity="one">%d vote</item>
++        <item quantity="other">%d votes</item>
++    </plurals>
 +    <string name="dragon_support_vote">Voter</string>
-+    <string name="dragon_support_unvote">Retirer mon vote</string>
++    <string name="dragon_support_unvote">Retirer</string>
 +    <string name="dragon_support_no_category">Aucune catégorie de demande de film ou de série activée.</string>
 +    <string name="dragon_support_confirm">Demander « %1$s » ?</string>
 +    <string name="dragon_support_submit">Envoyer</string>
@@ -7429,8 +7623,8 @@ index 0000000000000000000000000000000000000000..5644fe997796f52041beef6c476c9c6f
 +    <string name="dragon_support_duplicate">Ce contenu a déjà été demandé.</string>
 +    <string name="dragon_support_conflict">Cette action est indisponible. Actualisez la liste.</string>
 +    <string name="dragon_support_metadata">Le serveur n’a pas pu identifier ce contenu.</string>
-+    <string name="dragon_support_report">Signaler un problème de contenu</string>
-+    <string name="dragon_support_global_report">Signaler un problème général</string>
++    <string name="dragon_support_report">Signaler un problème</string>
++    <string name="dragon_support_global_report">Signaler un problème</string>
 +    <string name="dragon_support_video">Vidéo</string>
 +    <string name="dragon_support_audio">Audio</string>
 +    <string name="dragon_support_subtitles">Sous-titres</string>
@@ -7451,6 +7645,14 @@ index 0000000000000000000000000000000000000000..5644fe997796f52041beef6c476c9c6f
 +    <string name="dragon_wrapped_movies_top">Films préférés</string>
 +    <string name="dragon_wrapped_series_top">Séries préférées</string>
 +    <string name="dragon_wrapped_genres_top">Genres préférés</string>
++    <string name="dragon_crash_title">Rapport d’erreur Dragon Stream</string>
++    <string name="dragon_crash_message">Dragon Stream a rencontré une erreur. Envoyer un rapport de diagnostic à votre serveur Jellyfin ?</string>
++    <string name="dragon_crash_send">Envoyer</string>
++    <string name="dragon_crash_cancel">Ne pas envoyer</string>
++    <string name="dragon_crash_failure">Le rapport de diagnostic n’a pas pu être envoyé.</string>
++    <string name="dragon_crash_success">Rapport de diagnostic envoyé.</string>
++    <string name="dragon_support_vote_hint">Votez pour les demandes existantes. Créez les nouvelles demandes depuis Jellyfin Web.</string>
++    <string name="dragon_support_refresh">Actualiser</string>
 +</resources>
 diff --git a/app/src/main/res/values-fr/strings.xml b/app/src/main/res/values-fr/strings.xml
 index d3e770842454614abf98253d717cd0a0ac94f10d..d145c2348857c1998a6ede7a0b26fbef2a4c9008 100644
@@ -7489,12 +7691,477 @@ index d3e770842454614abf98253d717cd0a0ac94f10d..d145c2348857c1998a6ede7a0b26fbef
      <string name="view_more">Voir plus</string>
      <string name="discover_tv">Parcourir les séries</string>
      <string name="discover_movies">Parcourir les films</string>
+diff --git a/app/src/main/res/values-hr/strings.xml b/app/src/main/res/values-hr/strings.xml
+index b056a7be4d4e038557494b24d1e787c349f27991..b41428a4ffbf8b0b8326e6ae0f187e49a89f2a48 100644
+--- a/app/src/main/res/values-hr/strings.xml
++++ b/app/src/main/res/values-hr/strings.xml
+@@ -593,8 +593,8 @@
+     <string name="content_scale_fill">Ispuni</string>
+     <string name="content_scale_fill_width">Ispuni širinu</string>
+     <string name="content_scale_fill_height">Ispuni visinu</string>
+-    <string name="display_preset_default">Wholphin zadani</string>
+-    <string name="display_preset_compact">Wholphin zbijeni</string>
++    <string name="display_preset_default">Dragon Stream zadani</string>
++    <string name="display_preset_compact">Dragon Stream zbijeni</string>
+     <string name="display_preset_series_thumb">Slike sličica serije</string>
+     <string name="display_preset_episode_thumbnails">Slike sličica epizoda</string>
+     <string name="volume_lowest">Najniža</string>
+@@ -653,7 +653,7 @@
+     <string name="select_all">Odaberi sve</string>
+     <string name="separate_types">Odvojene vrste</string>
+     <string name="prefer_logos">Preferiraj prikaz logotipa za naslove</string>
+-    <string name="updated_toast">Wholphin ažuriran na %s</string>
++    <string name="updated_toast">Dragon Stream ažuriran na %s</string>
+     <string name="remove_continue_watching">Ukloni iz \"Nastavi gledanje\"</string>
+     <string name="remove_next_up">Ukloni seriju iz \"Slijedi\"</string>
+     <string name="view_removed_next_up">Prikaži serije uklonjene iz \"Slijedi\"</string>
+diff --git a/app/src/main/res/values-hu/strings.xml b/app/src/main/res/values-hu/strings.xml
+index f078a5f7d8e5f4c977583089f53941aa17c03b42..188ee2aceb5213c2cde3753725f595a1d7492638 100644
+--- a/app/src/main/res/values-hu/strings.xml
++++ b/app/src/main/res/values-hu/strings.xml
+@@ -539,8 +539,8 @@
+     <string name="content_scale_fill">Kitöltés</string>
+     <string name="content_scale_fill_width">Szélesség kitöltése</string>
+     <string name="content_scale_fill_height">Magasság kitöltése</string>
+-    <string name="display_preset_default">Wholphin alapértelmezett beállítása</string>
+-    <string name="display_preset_compact">Wholphin kompakt elrendezés</string>
++    <string name="display_preset_default">Dragon Stream alapértelmezett beállítása</string>
++    <string name="display_preset_compact">Dragon Stream kompakt elrendezés</string>
+     <string name="display_preset_series_thumb">A sorozat miniatűrképei</string>
+     <string name="display_preset_episode_thumbnails">Az epizódok miniatűrképei</string>
+     <string name="volume_lowest">Legalacsonyabb</string>
+@@ -639,7 +639,7 @@
+     <string name="select_all">Összes kijelölése</string>
+     <string name="separate_types">Típusok különválasztása</string>
+     <string name="prefer_logos">A címek logóinak előnyben részesítése</string>
+-    <string name="updated_toast">A Wholphin frissült a %s verzióra</string>
++    <string name="updated_toast">A Dragon Stream frissült a %s verzióra</string>
+     <string name="remove_continue_watching">Eltávolítás a „Folytatás” listából</string>
+     <string name="remove_next_up">Sorozat eltávolítása a „Következő epizód” listából</string>
+     <string name="view_removed_next_up">A „Következő epizód” listából eltávolított sorozatok megtekintése</string>
+diff --git a/app/src/main/res/values-in/strings.xml b/app/src/main/res/values-in/strings.xml
+index 43f0683ad99728b4f5cd1941e51f625806a376c9..dfafa6d0d07bc124f5e31507223282a428bfee9a 100644
+--- a/app/src/main/res/values-in/strings.xml
++++ b/app/src/main/res/values-in/strings.xml
+@@ -465,8 +465,8 @@
+     <string name="photos">Foto</string>
+     <string name="include_types">Sertakan jenis</string>
+     <string name="include_types_summary">Tampilkan gambar untuk jenis item</string>
+-    <string name="display_preset_default">Wholphin Bawaan</string>
+-    <string name="display_preset_compact">Wholphin Ringkas</string>
++    <string name="display_preset_default">Dragon Stream Bawaan</string>
++    <string name="display_preset_compact">Dragon Stream Ringkas</string>
+     <string name="display_preset_series_thumb">Gambar Thumbnail Seri</string>
+     <string name="display_preset_episode_thumbnails">Gambar Thumbnail Episode</string>
+     <string name="volume_lowest">Terendah</string>
+@@ -561,7 +561,7 @@
+     <string name="separate_types">Pisahkan jenis</string>
+     <string name="go_to_artist">Buka artis</string>
+     <string name="go_to_album">Buka album</string>
+-    <string name="updated_toast">Wholphin diperbarui ke %s</string>
++    <string name="updated_toast">Dragon Stream diperbarui ke %s</string>
+     <string name="remove_continue_watching">Hapus dari \"Lanjutkan menonton\"</string>
+     <string name="remove_next_up">Hapus seri dari \"Berikutnya\"</string>
+     <string name="view_removed_next_up">Lihat seri yang dihapus dari \"Berikutnya\"</string>
+diff --git a/app/src/main/res/values-it/strings.xml b/app/src/main/res/values-it/strings.xml
+index ce58ab956b6cb40b101c3e6e88b80df1a07e4f4e..9fe20c854f98b5041b933c81fe1a305426369d30 100644
+--- a/app/src/main/res/values-it/strings.xml
++++ b/app/src/main/res/values-it/strings.xml
+@@ -489,8 +489,8 @@
+     <string name="content_scale_fill">Riempi</string>
+     <string name="content_scale_fill_width">Riempi larghezza</string>
+     <string name="content_scale_fill_height">Riempi altezza</string>
+-    <string name="display_preset_default">Wholphin predefinito</string>
+-    <string name="display_preset_compact">Wholphin Compatto</string>
++    <string name="display_preset_default">Dragon Stream predefinito</string>
++    <string name="display_preset_compact">Dragon Stream Compatto</string>
+     <string name="display_preset_series_thumb">Immagini miniatura serie</string>
+     <string name="display_preset_episode_thumbnails">Immagini miniatura episodio</string>
+     <string name="volume_lowest">Minimo</string>
+@@ -599,7 +599,7 @@
+     <string name="continue_string">Continua</string>
+     <string name="separate_types">Tipi separati</string>
+     <string name="prefer_logos">Preferisci mostrare i loghi per i titoli</string>
+-    <string name="updated_toast">Wholphin aggiornato a %s</string>
++    <string name="updated_toast">Dragon Stream aggiornato a %s</string>
+     <string name="remove_continue_watching">Rimuovi da Continua a guardare</string>
+     <string name="remove_next_up">Rimuovi serie da Prossimo</string>
+     <string name="view_removed_next_up">Visualizza serie rimosse da Prossimo</string>
+diff --git a/app/src/main/res/values-iw/strings.xml b/app/src/main/res/values-iw/strings.xml
+index b0b8b34a9f6f7b004e7418b99d2e5253a9e06359..440a131ad1b0a22dc1a9c01d0f0803ccbd743e74 100644
+--- a/app/src/main/res/values-iw/strings.xml
++++ b/app/src/main/res/values-iw/strings.xml
+@@ -517,8 +517,8 @@
+     <string name="content_scale_fill">מתיחה לתצוגה</string>
+     <string name="content_scale_fill_width">מתיחה לרוחב</string>
+     <string name="content_scale_fill_height">מתיחה לגובה</string>
+-    <string name="display_preset_default">ברירת המחדל של Wholphin</string>
+-    <string name="display_preset_compact">Wholphin קומפקטי</string>
++    <string name="display_preset_default">ברירת המחדל של Dragon Stream</string>
++    <string name="display_preset_compact">Dragon Stream קומפקטי</string>
+     <string name="display_preset_series_thumb">תמונות־ממוזערות של סדרה</string>
+     <string name="display_preset_episode_thumbnails">תמונות־ממוזערות של פרק</string>
+     <string name="bold_blue">כחול עז</string>
+@@ -594,7 +594,7 @@
+     <string name="select_all">בחר הכול</string>
+     <string name="separate_types">סוגים נפרדים</string>
+     <string name="prefer_logos">העדף להציג לוגו על פני כותרת</string>
+-    <string name="updated_toast">Wholphin עודכן ל־%s</string>
++    <string name="updated_toast">Dragon Stream עודכן ל־%s</string>
+     <string name="remove_continue_watching">מחק מהמשך צפייה</string>
+     <string name="remove_next_up">מחק סדרה מ־\"הבא בתור\"</string>
+     <string name="view_removed_next_up">הצג סדרות שנמחקו מ־\"הבא בתור\"</string>
+diff --git a/app/src/main/res/values-nb-rNO/strings.xml b/app/src/main/res/values-nb-rNO/strings.xml
+index 9e26efccd63c9625a738fb1de1bbe2ded0e781ae..cd86df6cc38f12df79f91418dca09ec4a7884de8 100644
+--- a/app/src/main/res/values-nb-rNO/strings.xml
++++ b/app/src/main/res/values-nb-rNO/strings.xml
+@@ -483,8 +483,8 @@
+     <string name="content_scale_fill">Fyll</string>
+     <string name="content_scale_fill_width">Fyll bredde</string>
+     <string name="content_scale_fill_height">Fyll høyde</string>
+-    <string name="display_preset_default">Wholphin Standard</string>
+-    <string name="display_preset_compact">Wholphin Kompakt</string>
++    <string name="display_preset_default">Dragon Stream Standard</string>
++    <string name="display_preset_compact">Dragon Stream Kompakt</string>
+     <string name="display_preset_series_thumb">Serieminiatyrbilder</string>
+     <string name="display_preset_episode_thumbnails">Episodeminiatyrbilder</string>
+     <string name="volume_lowest">Lavest</string>
+@@ -573,7 +573,7 @@
+     <string name="select_all">Velg alle</string>
+     <string name="separate_types">Seperate typer</string>
+     <string name="prefer_logos">Foretrekk å vise logoer for titler</string>
+-    <string name="updated_toast">Wholphin oppdatert til %s</string>
++    <string name="updated_toast">Dragon Stream oppdatert til %s</string>
+     <string name="remove_continue_watching">Fjern fra fortsett å se</string>
+     <string name="remove_next_up">Fjern serier fra neste</string>
+     <string name="view_removed_next_up">Vis serier fjernet fra neste</string>
+diff --git a/app/src/main/res/values-nl/strings.xml b/app/src/main/res/values-nl/strings.xml
+index 2d6bd0c4ce5b50ad43b1f18cc08de076d573fa91..3fbbd3f62483c06fecea862d0f452f3b8e406714 100644
+--- a/app/src/main/res/values-nl/strings.xml
++++ b/app/src/main/res/values-nl/strings.xml
+@@ -480,8 +480,8 @@
+     <string name="content_scale_fill">Vullen</string>
+     <string name="content_scale_fill_width">Vulbreedte</string>
+     <string name="content_scale_fill_height">Vulhoogte</string>
+-    <string name="display_preset_default">Wholphin standaard</string>
+-    <string name="display_preset_compact">Wholphin compact</string>
++    <string name="display_preset_default">Dragon Stream standaard</string>
++    <string name="display_preset_compact">Dragon Stream compact</string>
+     <string name="volume_low">Laag</string>
+     <string name="volume_medium">Middel</string>
+     <string name="volume_high">Hoog</string>
+@@ -603,7 +603,7 @@
+     <string name="confirm_enable_experimental_title">Experimentele instellingen inschakelen?</string>
+     <string name="experimental_settings">Experimentele instellingen</string>
+     <string name="search_and_download_subtitles"><![CDATA[Zoek &amp; download ondertiteling]]></string>
+-    <string name="updated_toast">Wholphin is geüpdatet naar %s</string>
++    <string name="updated_toast">Dragon Stream is geüpdatet naar %s</string>
+     <string name="last_played">Laatst afgespeeld</string>
+     <string name="ass_subtitle_mode_exoplayer">Direct afspelen met de ingebouwde ExoPlayer</string>
+     <string name="ass_subtitle_mode_transcode">Ondertitels inbranden/transcoderen op de server</string>
+diff --git a/app/src/main/res/values-nn/strings.xml b/app/src/main/res/values-nn/strings.xml
+index 55e08a8de7b565a736d4c6c422d665171a48c6d9..6b79d989c8147c1dfb0f0177759e3274c4ff9402 100644
+--- a/app/src/main/res/values-nn/strings.xml
++++ b/app/src/main/res/values-nn/strings.xml
+@@ -478,8 +478,8 @@
+     <string name="content_scale_fill">Fyll</string>
+     <string name="content_scale_fill_width">Fyll breidde</string>
+     <string name="content_scale_fill_height">Fyll høgde</string>
+-    <string name="display_preset_default">Wholphin-standard</string>
+-    <string name="display_preset_compact">Wholphin-kompakt</string>
++    <string name="display_preset_default">Dragon Stream-standard</string>
++    <string name="display_preset_compact">Dragon Stream-kompakt</string>
+     <string name="display_preset_series_thumb">Miniatyrbilete for seriar</string>
+     <string name="display_preset_episode_thumbnails">Miniatyrbilete for episodar</string>
+     <string name="volume_lowest">Lågast</string>
+diff --git a/app/src/main/res/values-pl/strings.xml b/app/src/main/res/values-pl/strings.xml
+index 748910f6470d266d85690450b9bd6de9007c0286..56d74409701f74c801a5e86524ba0b1796df902f 100644
+--- a/app/src/main/res/values-pl/strings.xml
++++ b/app/src/main/res/values-pl/strings.xml
+@@ -192,7 +192,7 @@
+     <string name="installed_version">Zainstalowana wersja</string>
+     <string name="ffmpeg_extension_pref">Użyj dekodera FFmpeg</string>
+     <string name="edge_size">Rozmiar ramki</string>
+-    <string name="about">O Wholphin</string>
++    <string name="about">O Dragon Stream</string>
+     <string name="active_recordings">Nagrania w toku</string>
+     <string name="born">Data urodzenia</string>
+     <string name="cancel_series_recording">Anuluj nagrywanie serialu</string>
+@@ -386,8 +386,8 @@
+     <string name="content_scale_fill">Wypełnij</string>
+     <string name="content_scale_fill_width">Pełna szerokość</string>
+     <string name="content_scale_fill_height">Pełna wysokość</string>
+-    <string name="display_preset_default">Domyślny Wholphin</string>
+-    <string name="display_preset_compact">Kompaktowy Wholphin</string>
++    <string name="display_preset_default">Domyślny Dragon Stream</string>
++    <string name="display_preset_compact">Kompaktowy Dragon Stream</string>
+     <string name="display_preset_series_thumb">Miniatury seriali</string>
+     <string name="display_preset_episode_thumbnails">Zdjęcie odcinków</string>
+     <string name="volume_lowest">Najniższa</string>
+@@ -576,7 +576,7 @@
+     <string name="select_all">Wybierz wszystkie</string>
+     <string name="separate_types">Oddzielne typy</string>
+     <string name="prefer_logos">Wyświetlanie logo zamiast tytułu</string>
+-    <string name="updated_toast">Wholphin zaktualizowany do %s</string>
++    <string name="updated_toast">Dragon Stream zaktualizowany do %s</string>
+     <string name="remove_continue_watching">Usuń z Kontynuuj oglądanie</string>
+     <string name="remove_next_up">Usuń serial z Następnie</string>
+     <string name="view_removed_next_up">Zobacz serię usuniętą z Następnie</string>
+diff --git a/app/src/main/res/values-pt-rBR/strings.xml b/app/src/main/res/values-pt-rBR/strings.xml
+index e42abda346c7928a27d5ca8a5a348c50153d1bb8..82fb08769909f3c10a9a40fd98d720c0ce53269a 100644
+--- a/app/src/main/res/values-pt-rBR/strings.xml
++++ b/app/src/main/res/values-pt-rBR/strings.xml
+@@ -498,8 +498,8 @@
+     <string name="content_scale_fill">Preencher</string>
+     <string name="content_scale_fill_width">Preencher largura</string>
+     <string name="content_scale_fill_height">Preencher altura</string>
+-    <string name="display_preset_default">Padrão do Wholphin</string>
+-    <string name="display_preset_compact">Wholphin Compacto</string>
++    <string name="display_preset_default">Padrão do Dragon Stream</string>
++    <string name="display_preset_compact">Dragon Stream Compacto</string>
+     <string name="display_preset_series_thumb">Prévia das imagens das séries</string>
+     <string name="display_preset_episode_thumbnails">Prévias das imagens do episódio</string>
+     <string name="volume_lowest">Mais baixo</string>
+@@ -605,7 +605,7 @@
+     <string name="select_all">Selecionar todos</string>
+     <string name="separate_types">Tipos separados</string>
+     <string name="prefer_logos">Preferir a exibição de logos para títulos</string>
+-    <string name="updated_toast">Wholphin atualizado para %s</string>
++    <string name="updated_toast">Dragon Stream atualizado para %s</string>
+     <string name="remove_continue_watching">Remover de continuar assistindo</string>
+     <string name="remove_next_up">Remover série de a seguir</string>
+     <string name="view_removed_next_up">Ver séries removidas de a seguir</string>
+diff --git a/app/src/main/res/values-pt/strings.xml b/app/src/main/res/values-pt/strings.xml
+index 278e4ce4e53d09620de29824ec0556796f511f95..16746d05e9409c5363ffa1c97cb820c1650f9946 100644
+--- a/app/src/main/res/values-pt/strings.xml
++++ b/app/src/main/res/values-pt/strings.xml
+@@ -507,8 +507,8 @@
+     <string name="content_scale_fill">Preencher</string>
+     <string name="content_scale_fill_width">Preencher largura</string>
+     <string name="content_scale_fill_height">Preencher altura</string>
+-    <string name="display_preset_default">Padrão do Wholphin</string>
+-    <string name="display_preset_compact">Wholphin Compacto</string>
++    <string name="display_preset_default">Padrão do Dragon Stream</string>
++    <string name="display_preset_compact">Dragon Stream Compacto</string>
+     <string name="display_preset_series_thumb">Imagens em miniatura da série</string>
+     <string name="display_preset_episode_thumbnails">Imagens em miniatura do episódio</string>
+     <string name="volume_lowest">Mínimo</string>
+@@ -599,7 +599,7 @@
+     <string name="continue_string">Continuar</string>
+     <string name="separate_types">Separar por tipos</string>
+     <string name="prefer_logos">Prefiro mostrar logótipos nos títulos</string>
+-    <string name="updated_toast">Wholphin foi atualizado para %s</string>
++    <string name="updated_toast">Dragon Stream foi atualizado para %s</string>
+     <string name="remove_continue_watching">Remover de «Continuar a ver»</string>
+     <string name="remove_next_up">Remover série do «Continuar a ver»</string>
+     <string name="view_removed_next_up">Ver séries removidas do «Continuar a ver»</string>
+diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
+index d980fd9d3f16a38e9f2fb2cd117d15d4ff8e3986..33dc41ce54e678745766dc846b10b5c72082fba6 100644
+--- a/app/src/main/res/values-ru/strings.xml
++++ b/app/src/main/res/values-ru/strings.xml
+@@ -605,8 +605,8 @@
+     <string name="content_scale_fill">Растянуть</string>
+     <string name="content_scale_fill_width">По ширине</string>
+     <string name="content_scale_fill_height">По высоте</string>
+-    <string name="display_preset_default">Wholphin по умолчанию</string>
+-    <string name="display_preset_compact">Wholphin компактный</string>
++    <string name="display_preset_default">Dragon Stream по умолчанию</string>
++    <string name="display_preset_compact">Dragon Stream компактный</string>
+     <string name="display_preset_series_thumb">Миниатюры сериалов</string>
+     <string name="display_preset_episode_thumbnails">Миниатюры эпизодов</string>
+     <string name="volume_lowest">Самая низкая</string>
+@@ -683,7 +683,7 @@
+     <string name="continue_string">Продолжить</string>
+     <string name="separate_types">Разделять по типам</string>
+     <string name="prefer_logos">Показывать логотипы вместо текстовых названий</string>
+-    <string name="updated_toast">Wholphin обновлён до версии %s</string>
++    <string name="updated_toast">Dragon Stream обновлён до версии %s</string>
+     <string name="remove_continue_watching">Убрать из «Продолжить просмотр»</string>
+     <string name="remove_next_up">Убрать сериал из «Далее»</string>
+     <string name="view_removed_next_up">Показать сериалы, убранные из «Далее»</string>
+diff --git a/app/src/main/res/values-sk/strings.xml b/app/src/main/res/values-sk/strings.xml
+index 23cd8aebb075ac895d9560f894ac97ea0b20adb2..a4ec4a12dd22fe0cf659c63d40e34e70bebc4186 100644
+--- a/app/src/main/res/values-sk/strings.xml
++++ b/app/src/main/res/values-sk/strings.xml
+@@ -526,8 +526,8 @@
+     <string name="content_scale_fill">Vyplniť</string>
+     <string name="content_scale_fill_width">Vyplniť na šírku</string>
+     <string name="content_scale_fill_height">Vyplniť na výšku</string>
+-    <string name="display_preset_default">Wholphin predvolené</string>
+-    <string name="display_preset_compact">Wholphin kompaktné</string>
++    <string name="display_preset_default">Dragon Stream predvolené</string>
++    <string name="display_preset_compact">Dragon Stream kompaktné</string>
+     <string name="display_preset_series_thumb">Náhľadové obrázky seriálov</string>
+     <string name="display_preset_episode_thumbnails">Náhľadové obrázky epizód</string>
+     <string name="image_type_thumb">Náhľad</string>
+@@ -662,7 +662,7 @@
+     <string name="continue_string">Pokračovať</string>
+     <string name="separate_types">Oddeliť typy</string>
+     <string name="prefer_logos">Uprednostniť zobrazovanie log namiesto názvov</string>
+-    <string name="updated_toast">Wholphin bol aktualizovaný na verziu %s</string>
++    <string name="updated_toast">Dragon Stream bol aktualizovaný na verziu %s</string>
+     <string name="remove_continue_watching">Odstrániť z Pokračovať v pozeraní</string>
+     <string name="remove_next_up">Odstrániť seriál zo sekcie Nasleduje</string>
+     <string name="view_removed_next_up">Zobraziť seriály odstránené zo sekcie Nasleduje</string>
+diff --git a/app/src/main/res/values-sl/strings.xml b/app/src/main/res/values-sl/strings.xml
+index 46ec0b684bad6e8759dfcbb9aec9fbb29dd5e3d2..fc9c827900ca51e80c4967d99f05f00185a1fd55 100644
+--- a/app/src/main/res/values-sl/strings.xml
++++ b/app/src/main/res/values-sl/strings.xml
+@@ -600,7 +600,7 @@
+     <string name="select_all">Izberi vse</string>
+     <string name="separate_types">Ločene vrste</string>
+     <string name="prefer_logos">Prikazuj logotipe za naslove</string>
+-    <string name="updated_toast">Wholphin posodobljen na %s</string>
++    <string name="updated_toast">Dragon Stream posodobljen na %s</string>
+     <string name="remove_continue_watching">Odstrani iz nadaljevanja gledanja</string>
+     <string name="remove_next_up">Odstrani serijo iz nadaljevanja gledanja</string>
+     <string name="view_removed_next_up">Ogled serije, odstranjene iz naslednjega gledanja</string>
+diff --git a/app/src/main/res/values-sv/strings.xml b/app/src/main/res/values-sv/strings.xml
+index a2e7df0114980746ac06e6e1f9840aa99edd4746..74ef91bc824e548c8c74527a13432e7f357b71eb 100644
+--- a/app/src/main/res/values-sv/strings.xml
++++ b/app/src/main/res/values-sv/strings.xml
+@@ -424,8 +424,8 @@
+     <string name="customize_home_summary">Välj rader och bilder på startsidan</string>
+     <string name="delete_item">Är du säker på att du vill radera detta objekt?</string>
+     <string name="discover">Upptäck</string>
+-    <string name="display_preset_compact">Wholphin Kompakt</string>
+-    <string name="display_preset_default">Wholphin Standard</string>
++    <string name="display_preset_compact">Dragon Stream Kompakt</string>
++    <string name="display_preset_default">Dragon Stream Standard</string>
+     <string name="display_presets">Visningsförinställningar</string>
+     <string name="display_presets_description">Inbyggda förinställningar för att snabbt styla alla rader</string>
+     <string name="display_preset_episode_thumbnails">Avsnittsminiatyrer</string>
+@@ -595,7 +595,7 @@
+     <string name="include_types_summary">Vilka typer av objekt ska bilder visas för</string>
+     <string name="song_has_lyrics">Låten har text</string>
+     <string name="show_album_cover">Visa omslag till album</string>
+-    <string name="updated_toast">Wholphin har uppdaterats till %s</string>
++    <string name="updated_toast">Dragon Stream har uppdaterats till %s</string>
+     <string name="last_played">Senast visat</string>
+     <string name="root_folder">Huvudkatalog</string>
+     <string name="popularity">Populäritet</string>
+diff --git a/app/src/main/res/values-th/strings.xml b/app/src/main/res/values-th/strings.xml
+index c544add8d15c9b4cf8ad29432144283637234482..a5e9a8651302b45164e29496a36fb78346211cb6 100644
+--- a/app/src/main/res/values-th/strings.xml
++++ b/app/src/main/res/values-th/strings.xml
+@@ -465,8 +465,8 @@
+     <string name="content_scale_fill">ยืดเต็มจอ</string>
+     <string name="content_scale_fill_width">ยืดตามความกว้าง</string>
+     <string name="content_scale_fill_height">ยืดตามความสูง</string>
+-    <string name="display_preset_default">Wholphin ค่าเริ่มต้น</string>
+-    <string name="display_preset_compact">Wholphin คอมแพค</string>
++    <string name="display_preset_default">Dragon Stream ค่าเริ่มต้น</string>
++    <string name="display_preset_compact">Dragon Stream คอมแพค</string>
+     <string name="display_preset_series_thumb">ภาพขนาดย่อของซีรี่ส์</string>
+     <string name="display_preset_episode_thumbnails">ภาพขนาดย่อของตอน</string>
+     <string name="volume_lowest">เบาสุด</string>
+diff --git a/app/src/main/res/values-tr/strings.xml b/app/src/main/res/values-tr/strings.xml
+index 9405ba27210884b2d393afc4e0081393aa48a46d..571407a88244e7a93ab6e9ab26e736b16cd433fa 100644
+--- a/app/src/main/res/values-tr/strings.xml
++++ b/app/src/main/res/values-tr/strings.xml
+@@ -480,8 +480,8 @@
+     <string name="content_scale_fill">Doldur</string>
+     <string name="content_scale_fill_width">Genişliği Doldur</string>
+     <string name="content_scale_fill_height">Yüksekliği Doldur</string>
+-    <string name="display_preset_default">Wholphin Varsayılan</string>
+-    <string name="display_preset_compact">Wholphin Kompakt</string>
++    <string name="display_preset_default">Dragon Stream Varsayılan</string>
++    <string name="display_preset_compact">Dragon Stream Kompakt</string>
+     <string name="display_preset_series_thumb">Dizi Küçük Resimleri</string>
+     <string name="display_preset_episode_thumbnails">Bölüm Küçük Resimleri</string>
+     <string name="volume_lowest">En Düşük</string>
+@@ -589,7 +589,7 @@
+     <string name="continue_string">Devam et</string>
+     <string name="separate_types">Farklı türler</string>
+     <string name="prefer_logos">Başlık yerine logo göster</string>
+-    <string name="updated_toast">Wholphin %s sürümüne güncellendi</string>
++    <string name="updated_toast">Dragon Stream %s sürümüne güncellendi</string>
+     <string name="view_more">Daha fazla göster</string>
+     <string name="discover_tv">Dizileri Keşfet</string>
+     <string name="discover_movies">Filmleri Keşfet</string>
+diff --git a/app/src/main/res/values-uk/strings.xml b/app/src/main/res/values-uk/strings.xml
+index 6b518809f7888012389ecc82945a95cd89b6ca78..be3c1b8af0c8d2c44f972b749ee1079cc6ab2f7b 100644
+--- a/app/src/main/res/values-uk/strings.xml
++++ b/app/src/main/res/values-uk/strings.xml
+@@ -567,7 +567,7 @@
+     <string name="content_scale_fill">Заповнити</string>
+     <string name="content_scale_fill_width">Заповнити по ширині</string>
+     <string name="content_scale_fill_height">Заповнити по висоті</string>
+-    <string name="display_preset_default">Wholphin за замовчуванням</string>
++    <string name="display_preset_default">Dragon Stream за замовчуванням</string>
+     <string name="display_preset_series_thumb">Мініатюри серіалів</string>
+     <string name="display_preset_episode_thumbnails">Мініатюри серій</string>
+     <string name="volume_lowest">Найнижча</string>
+@@ -655,7 +655,7 @@
+     <string name="select_all">Вибрати все</string>
+     <string name="separate_types">Розділяти типи</string>
+     <string name="prefer_logos">Надавати перевагу логотипам для назв</string>
+-    <string name="updated_toast">Wholphin оновлено до %s</string>
++    <string name="updated_toast">Dragon Stream оновлено до %s</string>
+     <string name="remove_continue_watching">Видалити з «Продовжити перегляд»</string>
+     <string name="remove_next_up">Видалити серіал з «Далі»</string>
+     <string name="view_removed_next_up">Переглянути серіали, видалені з «Далі»</string>
+@@ -686,5 +686,5 @@
+     <string name="tomatoes">Томати</string>
+     <string name="sort">Сортування</string>
+     <string name="split_into_separate_rows">Розділити на окремі рядки</string>
+-    <string name="display_preset_compact">Wholphin компактний</string>
++    <string name="display_preset_compact">Dragon Stream компактний</string>
+ </resources>
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index e36dc507c12ce213955e92ded2d3ad0247fc25d6..f3ac910518ba3d46edc6b3eaceffbd5e3cc034a4 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -453,8 +453,8 @@
+     <string name="content_scale_fill">填充</string>
+     <string name="content_scale_fill_width">填充宽度</string>
+     <string name="content_scale_fill_height">填充高度</string>
+-    <string name="display_preset_default">Wholphin 默认</string>
+-    <string name="display_preset_compact">Wholphin 紧凑</string>
++    <string name="display_preset_default">Dragon Stream 默认</string>
++    <string name="display_preset_compact">Dragon Stream 紧凑</string>
+     <string name="display_preset_series_thumb">剧集缩略图</string>
+     <string name="display_preset_episode_thumbnails">分集缩略图</string>
+     <string name="purple">紫色</string>
+@@ -561,7 +561,7 @@
+     <string name="continue_string">继续</string>
+     <string name="separate_types">分离类型</string>
+     <string name="prefer_logos">优先显示标题图标</string>
+-    <string name="updated_toast">Wholphin 已更新至 %s</string>
++    <string name="updated_toast">Dragon Stream 已更新至 %s</string>
+     <string name="view_more">查看更多</string>
+     <string name="discover_tv">发现电视节目</string>
+     <string name="discover_movies">发现电影</string>
+diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
+index 0913314518a59b7df1c5c10445e4b5271ea719e8..7c352e0c1818a5e4d1deaebfd36617f5bedca54e 100644
+--- a/app/src/main/res/values-zh-rTW/strings.xml
++++ b/app/src/main/res/values-zh-rTW/strings.xml
+@@ -482,8 +482,8 @@
+     <string name="prefer_mpv">優先使用 MPV</string>
+     <string name="player_backend_options_subtitles_prefer_mpv">僅 HDR 使用 ExoPlayer 播放</string>
+     <string name="favorite_items_title">我的最愛的 %s</string>
+-    <string name="display_preset_default">Wholphin 預設樣式</string>
+-    <string name="display_preset_compact">Wholphin 緊湊樣式</string>
++    <string name="display_preset_default">Dragon Stream 預設樣式</string>
++    <string name="display_preset_compact">Dragon Stream 緊湊樣式</string>
+     <string name="display_preset_series_thumb">劇集縮圖樣式</string>
+     <string name="display_preset_episode_thumbnails">單集縮圖樣式</string>
+     <string name="aspect_ratios_poster">海報 (2:3)</string>
+@@ -561,7 +561,7 @@
+     <string name="instant_mix">即時混播</string>
+     <string name="separate_types">依類型分開顯示</string>
+     <string name="prefer_logos">優先顯示圖像標題</string>
+-    <string name="updated_toast">Wholphin 已更新至 %s</string>
++    <string name="updated_toast">Dragon Stream 已更新至 %s</string>
+     <string name="view_more">查看更多</string>
+     <string name="discover_tv">探索電視劇</string>
+     <string name="discover_movies">探索電影</string>
 diff --git a/app/src/main/res/values/dragon_strings.xml b/app/src/main/res/values/dragon_strings.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..3b60ddcc164afc415e06c8c573faf4ad61067588
+index 0000000000000000000000000000000000000000..7a03af17b7b3793cc5560ffd675778622908cc9e
 --- /dev/null
 +++ b/app/src/main/res/values/dragon_strings.xml
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,163 @@
 +<resources>
 +    <string name="dragon_who_watches">Who is watching?</string>
 +    <string name="dragon_other_account">Use another account</string>
@@ -7545,7 +8212,7 @@ index 0000000000000000000000000000000000000000..3b60ddcc164afc415e06c8c573faf4ad
 +    <string name="dragon_watch_error">The plugin did not respond correctly. Check the server and plugin version.</string>
 +    <string name="dragon_watch_loading">Loading…</string>
 +    <string name="dragon_watch_empty">No results.</string>
-+    <string name="dragon_finder">Watch Finder</string>
++    <string name="dragon_finder">What to watch?</string>
 +    <string name="dragon_finder_random">Random</string>
 +    <string name="dragon_finder_group">Group</string>
 +    <string name="dragon_finder_affinity">Affinities</string>
@@ -7600,10 +8267,10 @@ index 0000000000000000000000000000000000000000..3b60ddcc164afc415e06c8c573faf4ad
 +    <string name="dragon_menu_empty">No libraries or optional entries available.</string>
 +    <string name="dragon_menu_move_up">Move up</string>
 +    <string name="dragon_menu_move_down">Move down</string>
-+    <string name="dragon_support">Media Support</string>
-+    <string name="dragon_support_requests">Requests</string>
++    <string name="dragon_support">Requests and reports</string>
++    <string name="dragon_support_requests">Votes</string>
 +    <string name="dragon_support_search">Request content</string>
-+    <string name="dragon_support_issues">My reports</string>
++    <string name="dragon_support_issues">Reports</string>
 +    <string name="dragon_support_pending">Pending</string>
 +    <string name="dragon_support_accepted">Accepted</string>
 +    <string name="dragon_support_refused">Refused</string>
@@ -7612,9 +8279,12 @@ index 0000000000000000000000000000000000000000..3b60ddcc164afc415e06c8c573faf4ad
 +    <string name="dragon_support_waiting">Awaiting response</string>
 +    <string name="dragon_support_resolved">Resolved</string>
 +    <string name="dragon_support_unknown">Unknown status</string>
-+    <string name="dragon_support_my_requests">My requests</string>
-+    <string name="dragon_support_all">All requests</string>
-+    <string name="dragon_support_votes">%1$d votes</string>
++    <string name="dragon_support_my_requests">Mine</string>
++    <string name="dragon_support_all">All</string>
++    <plurals name="dragon_support_vote_count">
++        <item quantity="one">%d vote</item>
++        <item quantity="other">%d votes</item>
++    </plurals>
 +    <string name="dragon_support_vote">Vote</string>
 +    <string name="dragon_support_unvote">Remove vote</string>
 +    <string name="dragon_support_no_category">No movie or series request category is enabled.</string>
@@ -7624,8 +8294,8 @@ index 0000000000000000000000000000000000000000..3b60ddcc164afc415e06c8c573faf4ad
 +    <string name="dragon_support_duplicate">This content has already been requested.</string>
 +    <string name="dragon_support_conflict">This action is no longer available. Refresh the list.</string>
 +    <string name="dragon_support_metadata">The server could not identify this content.</string>
-+    <string name="dragon_support_report">Report a media issue</string>
-+    <string name="dragon_support_global_report">Report a general issue</string>
++    <string name="dragon_support_report">Report an issue</string>
++    <string name="dragon_support_global_report">Report an issue</string>
 +    <string name="dragon_support_video">Video</string>
 +    <string name="dragon_support_audio">Audio</string>
 +    <string name="dragon_support_subtitles">Subtitles</string>
@@ -7646,6 +8316,14 @@ index 0000000000000000000000000000000000000000..3b60ddcc164afc415e06c8c573faf4ad
 +    <string name="dragon_wrapped_movies_top">Top movies</string>
 +    <string name="dragon_wrapped_series_top">Top series</string>
 +    <string name="dragon_wrapped_genres_top">Top genres</string>
++    <string name="dragon_crash_title">Dragon Stream crash report</string>
++    <string name="dragon_crash_message">Dragon Stream encountered an error. Send a diagnostic report to your Jellyfin server?</string>
++    <string name="dragon_crash_send">Send</string>
++    <string name="dragon_crash_cancel">Do not send</string>
++    <string name="dragon_crash_failure">Could not send the diagnostic report.</string>
++    <string name="dragon_crash_success">Diagnostic report sent.</string>
++    <string name="dragon_support_vote_hint">Vote for existing requests. Create new requests in Jellyfin Web.</string>
++    <string name="dragon_support_refresh">Refresh</string>
 +</resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
 index cf49b425259b76cb9ab260c2bcf2f780ca006d4f..700163568932261484180b42554025cf4f99b139 100644
@@ -8591,6 +9269,143 @@ index 0000000000000000000000000000000000000000..afb1f2e3496b23a32ab3e9a1065c8219
 +                }
 +            }
 +        }
++    }
++}
+diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonTvMenuTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonTvMenuTest.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..d64c8ec7df7845cc77e31fa008b3921af56d253d
+--- /dev/null
++++ b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonTvMenuTest.kt
+@@ -0,0 +1,131 @@
++package com.github.damontecres.wholphin.dragon
++
++import android.app.Application
++import android.content.pm.ActivityInfo
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.width
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.test.assertIsDisplayed
++import androidx.compose.ui.test.junit4.createAndroidComposeRule
++import androidx.compose.ui.test.onNodeWithText
++import androidx.compose.ui.test.performClick
++import androidx.compose.ui.unit.dp
++import androidx.test.core.app.ApplicationProvider
++import com.github.damontecres.wholphin.R
++import com.github.damontecres.wholphin.test.TestActivity
++import com.github.damontecres.wholphin.ui.components.DialogFocusSlots
++import com.github.damontecres.wholphin.ui.components.DialogItem
++import com.github.damontecres.wholphin.ui.components.DialogItemEntry
++import com.github.damontecres.wholphin.ui.components.DialogPopupContent
++import com.github.damontecres.wholphin.ui.theme.WholphinTheme
++import dagger.hilt.android.testing.HiltAndroidRule
++import dagger.hilt.android.testing.HiltAndroidTest
++import dagger.hilt.android.testing.HiltTestApplication
++import org.junit.Assert.*
++import org.junit.Rule
++import org.junit.Test
++import org.junit.rules.TestWatcher
++import org.junit.runner.Description
++import org.junit.runner.RunWith
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.Shadows.shadowOf
++import org.robolectric.annotation.Config
++
++class DragonDialogFocusTest {
++    @Test
++    fun actionsCanArriveAndDisappearWithoutInvalidatingExistingFocusSlots() {
++        val slots = DialogFocusSlots()
++        assertTrue(slots.forSize(0).isEmpty())
++        val initial = slots.forSize(3)
++        val expanded = slots.forSize(6)
++        assertEquals(6, expanded.size)
++        initial.indices.forEach { assertSame(initial[it], expanded[it]) }
++        assertEquals(6, expanded.toSet().size)
++        val shrunk = slots.forSize(1)
++        assertSame(initial[0], shrunk[0])
++        assertTrue(slots.forSize(0).isEmpty())
++        assertSame(expanded[5], slots.forSize(6)[5])
++    }
++}
++
++/** Regression using the actual Compose menu and vote row, not just DTOs. */
++@HiltAndroidTest
++@Config(application = HiltTestApplication::class, sdk = [34], qualifiers = "w960dp-h540dp-land")
++@RunWith(RobolectricTestRunner::class)
++class DragonTvMenuTest {
++    @get:Rule(order = 0)
++    val hiltRule = HiltAndroidRule(this)
++
++    @get:Rule(order = 1)
++    val registerActivity = object : TestWatcher() {
++        override fun starting(description: Description?) {
++            super.starting(description)
++            val app: Application = ApplicationProvider.getApplicationContext()
++            shadowOf(app.packageManager).addOrUpdateActivity(
++                ActivityInfo().apply {
++                    name = TestActivity::class.java.name
++                    packageName = app.packageName
++                },
++            )
++        }
++    }
++
++    @get:Rule(order = 2)
++    val compose = createAndroidComposeRule<TestActivity>()
++
++    @Test
++    fun optionalActionsCanAppearWhileMenuIsAlreadyOpen() {
++        var selected = ""
++        val base = listOf<DialogItemEntry>(
++            DialogItem("Play") { selected = "play" },
++            DialogItem("Favourite") { selected = "favourite" },
++        )
++        val options = mutableStateOf(base)
++        compose.setContent {
++            WholphinTheme {
++                DialogPopupContent(
++                    title = "Movie",
++                    dialogItems = options.value,
++                    waiting = false,
++                    onDismissRequest = {},
++                    dismissOnClick = false,
++                )
++            }
++        }
++        compose.onNodeWithText("Play").assertIsDisplayed()
++        compose.runOnIdle {
++            options.value = base + listOf(
++                DialogItem("Trailer") { selected = "trailer" },
++                DialogItem("Report") { selected = "report" },
++            )
++        }
++        compose.onNodeWithText("Trailer").assertIsDisplayed().performClick()
++        compose.runOnIdle {
++            assertEquals("trailer", selected)
++            options.value = base
++        }
++        compose.onNodeWithText("Play").assertIsDisplayed().performClick()
++        compose.runOnIdle { assertEquals("play", selected) }
++    }
++
++    @Test
++    fun voteRemainsVisibleAndClickableForLongTitlesInNarrowViewport() {
++        val request = mutableStateOf(SupportRequest(
++            id = "test", title = "A very long title ".repeat(18), year = 2028,
++            category = "A very long category ".repeat(6), status = "pending", votes = 1,
++        ))
++        compose.setContent {
++            WholphinTheme {
++                Box(Modifier.width(320.dp)) {
++                    SupportVoteRow(request.value, busy = false) {
++                        request.value = request.value.copy(voted = true, votes = 2)
++                    }
++                }
++            }
++        }
++        compose.onNodeWithText(compose.activity.getString(R.string.dragon_support_vote)).assertIsDisplayed().performClick()
++        compose.onNodeWithText(compose.activity.getString(R.string.dragon_support_unvote)).assertIsDisplayed()
++        compose.runOnIdle { assertEquals(2, request.value.votes) }
 +    }
 +}
 diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonUpdateTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonUpdateTest.kt

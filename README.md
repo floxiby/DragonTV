@@ -1,10 +1,17 @@
-# Dragon Stream 0.7.0-alpha01
+# Dragon Stream 0.7.0-alpha02
 
 **Statut : développement de la 0.7.0.** La [publication signée 0.6.0-alpha01](https://github.com/floxiby/DragonTV/actions/runs/53043780349) a réussi. Le lot 0.7.0 reprend les intégrations reportées, sur la base des contrats utilisateur des plugins serveur, sans reproduire leurs pages Web. Les essais TV de la 0.6.0 et de la 0.7.0 restent à confirmer.
 
 Application Android TV / Google TV dérivée de Wholphin. Base : [Wholphin v1.1.2](https://github.com/damontecres/Wholphin/tree/v1.1.2), commit `c530f5c5f6092880fb21ab29b4f300a74aa66b3b`. Licence GPL-2.0 : voir LICENSE et le dépôt source amont. Les noms, crédits et licences amont sont conservés dans le code. L'application a un identifiant indépendant (`fr.dragon.tv.debug` en debug, `fr.dragon.tv` en release).
 
-## Nouveautés 0.7.0-alpha01
+## Correctifs 0.7.0-alpha02
+
+- Retour TV : le menu contextuel pouvait grandir après sa première composition et indexer la liste de focus initiale hors limites. Les emplacements de focus suivent désormais la taille courante et les actions optionnelles sont ajoutées après les actions natives. Crash exact à confirmer sur le téléviseur.
+- Rapport de crash Dragon Stream traduit en français/anglais, anciens libellés de marque corrigés dans 25 autres langues, contrôle automatique de l’ensemble des sources assemblées. Les identifiants techniques et crédits Wholphin restent inchangés. Les rapports volontaires ne contiennent plus les préférences partagées ni le logcat.
+- Watch Finder devient « Que regarder ? » ; boutons de modes défilables à la télécommande. Media Support devient « Demandes et signalements » : onglets Votes et Signalements, conservation du suivi et des votes, création de demandes depuis Jellyfin Web uniquement. Les APIs de recherche et création restent testées mais ne sont pas accessibles en TV. Largeur bornée lorsque le menu latéral est ouvert, titres longs tronqués sur deux lignes, pluralisation des votes.
+- Tests ajoutés : croissance/réduction des emplacements de focus, menu Compose avec actions asynchrones, bouton de vote en largeur réduite. Publication DEV conditionnée à la réussite des tests et à la vérification du certificat permanent.
+
+## Nouveautés 0.7.0-alpha01 (historique)
 
 - Media Support : page native de demandes et votes (liste et filtre personnel, catégories et recherche films/séries fournies par le serveur, confirmation explicite, doublons et contenus déjà disponibles), signalements généraux et liés à un média depuis le menu contextuel, suivi de ses signalements. Contrat versionné /MediaSupport/integration/v1 et routes utilisateur /ContentRequests et /MediaSupport/issues. Les demandes de langues avancées restent dans Media Support Web.
 - Hover Preview : recherche des bandes-annonces uniquement à l'ouverture du menu contextuel d'un film, d'une série ou d'un épisode. Lecture locale dans le lecteur existant, ou ouverture explicite de l'application externe pour YouTube, Dailymotion, Vimeo (URL canonique vérifiée, sans jeton Jellyfin). Aucun autoplay au focus, aucune WebView, aucun appel administrateur. Les badges techniques et la disposition de fiche seront traités dans le lot interface.
@@ -109,7 +116,7 @@ Sur Linux, avec Git, Java 21 et SDK Android (consulter le catalogue `gradle/libs
 ```bash
 bash scripts/apply.sh
 cd wholphin
-./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --tests '*DragonUpdateTest' --tests '*HomeScreenSectionsTest' --tests '*DragonNavigationTest' --tests '*DragonWatchContractTest' --tests '*DragonWatchHttpTest' --tests '*DragonStartupTest' --tests '*DragonPerformanceTest' --tests '*TestMainActivityViewModel.startup*' --no-daemon
+./gradlew :app:testDefaultDebugUnitTest --tests '*BonfireContractTest' --tests '*BonfireHttpTest' --tests '*DragonRegressionTest' --tests '*VersionCompareTests' --tests '*DragonUpdateTest' --tests '*HomeScreenSectionsTest' --tests '*DragonNavigationTest' --tests '*DragonWatchContractTest' --tests '*DragonWatchHttpTest' --tests '*DragonStartupTest' --tests '*DragonPerformanceTest' --tests '*DragonDialogFocusTest' --tests '*DragonTvMenuTest' --tests '*TestMainActivityViewModel.startup*' --no-daemon
 ./gradlew :app:assembleDefaultDebug --no-daemon
 ```
 
