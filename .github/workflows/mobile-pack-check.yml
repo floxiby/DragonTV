@@ -1,0 +1,45 @@
+name: Vérifier hors diffusion le paquet et le script de récupération
+on:
+  push:
+    branches: ['mobile/0.2.0']
+    paths: ['.github/workflows/mobile-pack-check.yml', 'scripts/Finaliser.ps1', 'tests/mobile/retrieval.ps1']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - shell: powershell
+        run: .\tests\mobile\retrieval.ps1
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53337436138
+          name: DragonStream-0.2.0-Android
+          path: packages
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53336965966
+          name: DragonStream-0.2.0-Web
+          path: web
+      - name: Tester sur le runner sans diffusion
+        run: |
+          (cd packages && sha256sum -c SHA256SUMS.txt)
+          (cd web && sha256sum -c SHA256SUMS.txt)
+          cp web/*.zip packages/
+          mv packages/DragonStream-Mobile-0.2.0.unsigned packages/DragonStream-Mobile-0.2.0.apk
+          bash applications/prepare.sh
+          python3 -m venv .venv
+          .venv/bin/pip install playwright==1.56.0
+          .venv/bin/python applications/tests/test.py
