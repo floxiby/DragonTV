@@ -80,9 +80,11 @@ with sync_playwright() as pw:
             page.wait_for_timeout(2500)
             assert '/login?' in page.url, page.url
             assert '/quickconnect/initiate' in calls, calls
-            page.touchscreen.tap(264,293)
+            quick_panel = page.screenshot()
+            page.touchscreen.tap(264,230)
             page.wait_for_timeout(1000)
-            page.screenshot(path=out / 'password.png')
+            password_panel = page.screenshot(path=out / 'password.png')
+            assert abs(len(password_panel) - len(quick_panel)) > 2000, 'Login tab did not switch'
             calls.clear()
         if use_mock:
             # The configured server is saved first. The user chooses its tile.
