@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0b0c1a">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Applications · Dragon Stream</title>
+  <link rel="icon" href="dragon.png">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="qr.js"></script>
+  <script defer src="apps.js"></script>
+</head>
+<body>
+<svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="back" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
+<symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3q0 2 2 2h12q2 0 2-2v-3"/></symbol>
+<symbol id="qr" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM21 14v3m-7 4h3m4-1v1h-1"/></symbol>
+<symbol id="open" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6L9 15m10-1v5q0 1-1 1H5q-1 0-1-1V6q0-1 1-1h5"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16h-.5Q3 16 3 14V5q0-2 2-2h9q2 0 2 2"/></symbol>
+<symbol id="next" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+<symbol id="server" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h1M7 17.5h1"/></symbol>
+</defs></svg>
+<header><nav>
+  <span class="brand"><img src="dragon.png" alt="" width="42" height="42">Dragon Stream</span>
+  <a id="return" href="/web/"><svg aria-hidden="true"><use href="#back"/></svg>Retour à Jellyfin</a>
+</nav></header>
+<main>
+<section class="heading">
+  <h1>Installer Dragon Stream</h1>
+  <p>Choisis ton appareil, puis connecte-toi avec ton compte Jellyfin.</p>
+</section>
+<section class="cards" aria-label="Applications disponibles">
+  <article class="tv" id="tv">
+    <div class="art" aria-hidden="true"><div class="halo"></div><div class="set"><div class="display"><img src="dragon.png" alt=""></div><div class="remote"></div></div></div>
+    <div class="content">
+      <div class="name"><h2>Android TV</h2><span>0.7.0-alpha01</span></div>
+      <p>Pour les téléviseurs et boîtiers Android TV ou Google TV.</p>
+      <div class="actions">
+        <a class="primary" href="https://github.com/floxiby/DragonTV/releases/download/v0.7.0-alpha01/DragonTV-DEV.apk" rel="noreferrer"><svg aria-hidden="true"><use href="#download"/></svg>Télécharger l’APK TV</a>
+        <button data-qr aria-label="QR code de l’APK TV" title="Afficher le QR code"><svg aria-hidden="true"><use href="#qr"/></svg></button>
+      </div>
+      <button class="guide" aria-label="Installation sur Android TV">Guide d’installation<svg aria-hidden="true"><use href="#next"/></svg></button>
+      <template>
+        <p>APK de test · 30,4 Mo · Téléchargement GitHub</p>
+        <ol><li>Télécharge <b>DragonTV-DEV.apk</b> sur ton ordinateur ou ton téléphone.</li><li>Transfère le fichier sur la TV, par exemple avec une clé USB.</li><li>Ouvre le fichier sur la TV. Si Android le demande, autorise temporairement l’installation pour ce gestionnaire de fichiers, puis retire cette autorisation.</li><li>Lance Dragon Stream et connecte-toi à ton serveur Jellyfin.</li></ol>
+      </template>
+    </div>
+  </article>
+  <article class="android" id="android">
+    <div class="art" aria-hidden="true"><div class="halo"></div><div class="phone"><div class="display"><img src="dragon.png" alt=""></div></div></div>
+    <div class="content">
+      <div class="name"><h2>Android</h2><span>0.0.3</span></div>
+      <p>Pour les téléphones et tablettes Android. Installation par fichier APK.</p>
+      <div class="actions">
+        <a class="primary" href="DragonStream-Mobile-0.0.3.apk" download><svg aria-hidden="true"><use href="#download"/></svg>Télécharger l’APK</a>
+        <button data-qr aria-label="QR code de l’APK Android" title="Afficher le QR code"><svg aria-hidden="true"><use href="#qr"/></svg></button>
+      </div>
+      <button class="guide" aria-label="Installation sur Android">Guide d’installation<svg aria-hidden="true"><use href="#next"/></svg></button>
+      <template>
+        <p>APK de test · 154,8 Mo</p>
+        <p class="notice"><b>Version 0.0.2 déjà installée ?</b> La signature de test a changé. Sa désinstallation effacera tes réglages et tes téléchargements locaux.</p>
+        <ol><li>Télécharge l’APK sur ton appareil Android.</li><li>Ouvre le fichier depuis tes téléchargements. Si Android le demande, autorise temporairement l’installation depuis cette source, puis retire cette autorisation.</li><li>Ouvre Dragon Stream et ajoute ton serveur Jellyfin.</li></ol>
+      </template>
+    </div>
+  </article>
+  <article class="ios" id="iphone">
+    <div class="art" aria-hidden="true"><div class="halo"></div><div class="phone"><div class="display"><img src="dragon.png" alt=""></div></div></div>
+    <div class="content">
+      <div class="name"><h2>iPhone</h2><span>0.0.3</span></div>
+      <p>Ouvre l’application dans Safari et ajoute-la à ton écran d’accueil.</p>
+      <div class="actions">
+        <a class="primary" href="../"><svg aria-hidden="true"><use href="#open"/></svg>Ouvrir l’application</a>
+        <button data-qr aria-label="QR code de l’application iPhone" title="Afficher le QR code"><svg aria-hidden="true"><use href="#qr"/></svg></button>
+      </div>
+      <button class="guide" aria-label="Installation sur iPhone">Guide d’installation<svg aria-hidden="true"><use href="#next"/></svg></button>
+      <template>
+        <p>Application web · Pas de signature Apple</p>
+        <ol><li>Sur ton iPhone, ouvre Dragon Stream dans <b>Safari</b>.</li><li>Touche <b>Partager</b> puis <b>Sur l’écran d’accueil</b>. Si nécessaire, ouvre le menu Plus.</li><li>Active <b>Ouvrir comme app web</b> si cette option est proposée, puis touche <b>Ajouter</b>.</li><li>Ouvre l’icône Dragon Stream et connecte-toi depuis celle-ci.</li></ol>
+        <p>La lecture nécessite une connexion au serveur.</p>
+      </template>
+    </div>
+  </article>
+</section>
+<section class="host" aria-label="Adresse du serveur Jellyfin" hidden>
+  <svg aria-hidden="true"><use href="#server"/></svg>
+  <div><h2>Adresse du serveur Jellyfin</h2><span id="origin"></span></div>
+  <button id="copyAddress"><svg aria-hidden="true"><use href="#copy"/></svg><span aria-live="polite">Copier</span></button>
+</section>
+<footer>Versions de test <span>·</span> <a href="https://github.com/floxiby/DragonTV/tree/mobile/0.0.3/mobile" rel="noreferrer">Sources mobiles</a><span>·</span><a href="https://github.com/floxiby/DragonTV/tree/v0.7.0-alpha01" rel="noreferrer">Sources TV</a></footer>
+</main>
+<dialog aria-labelledby="modalTitle">
+  <div class="row"><h2 id="modalTitle"></h2><button id="dismiss" aria-label="Fermer" autofocus><svg aria-hidden="true"><use href="#close"/></svg></button></div>
+  <div id="body"></div>
+  <a class="primary" id="target"></a>
+</dialog>
+</body></html>

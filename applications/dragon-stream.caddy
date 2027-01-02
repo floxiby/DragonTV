@@ -1,0 +1,20 @@
+redir /dragon-stream /dragon-stream/ 308
+handle_path /dragon-stream/* {
+    root * C:/DragonStream/www
+    header {
+        Cache-Control "no-cache"
+        X-Content-Type-Options nosniff
+        Referrer-Policy no-referrer
+    }
+    @wasm path *.wasm
+    header @wasm Content-Type application/wasm
+    @module path *.mjs
+    header @module Content-Type application/javascript
+    @apk path /applications/*.apk
+    header @apk {
+        Content-Type application/vnd.android.package-archive
+        Content-Disposition attachment
+    }
+    encode zstd gzip
+    file_server
+}
