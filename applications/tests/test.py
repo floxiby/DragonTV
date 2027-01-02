@@ -57,9 +57,10 @@ with sync_playwright() as pw:
   page.locator('#dismiss').click()
   assert not page.locator('dialog').is_visible()
   if id=='android':
+   assert url.endswith('/DragonStream-Mobile-0.2.0.apk')
    with page.expect_download() as ev:
     card.locator('a').click()
-   assert hashlib.sha256(ev.value.path().read_bytes()).hexdigest()=='faad36f5bd27bd576a069caf6711a8305719977f8aaecbb56735338a28a96cb0'
+   assert hashlib.sha256(ev.value.path().read_bytes()).hexdigest()==Path('package/www/applications/SHA256SUMS.txt').read_text().split()[0]
   elif id=='iphone':
    assert url==site+'/dragon-stream/'
    assert 'Dragon Stream' in page.request.get(url).text()

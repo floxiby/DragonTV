@@ -1,11 +1,23 @@
-Dragon Stream · Applications 0.1.0 pour Jellyfin Web
+Dragon Stream · Applications 0.2.0 pour Jellyfin Web
 ====================================================
+
+Mise à jour d’une installation existante
+----------------------------------------
+Sur le PC du serveur, extrais le ZIP hors de C:\DragonStream, puis lance
+Mettre-a-jour.cmd. Le script sauvegarde l’ancien dossier www à côté du nouveau,
+conserve config.json et laisse Caddy et le bouton Jellyfin en place. Il suppose
+que www est dédié à Dragon Stream. Pour un emplacement différent, lance
+.\Mettre-a-jour.ps1 -Racine 'D:\DragonStream' en adaptant le chemin.
+Sur iPhone, ferme la PWA puis utilise son icône habituelle. N’efface aucune
+donnée du site. Sur Android, suis le guide de la page Applications.
+En cas de problème, renomme le nouveau www puis remets le nom www à la
+sauvegarde. Cela restaure le site, sans rétrograder un APK déjà installé.
 
 Le bouton TV et téléphone apparaît dans la barre supérieure près de la loupe
 pour les utilisateurs connectés. La page propose trois applications.
   • Android TV / Google TV, APK DEV 0.7.0-alpha01 sur GitHub.
-  • Android, APK de test 0.0.3 hébergé par ton serveur.
-  • iPhone, application web 0.0.3 à ajouter à l’écran d’accueil via Safari.
+  • Android, APK signé 0.2.0 hébergé par ton serveur.
+  • iPhone, application web 0.2.0 à ajouter à l’écran d’accueil via Safari.
 
 Le bouton et la page sont indépendants des applications. Aucune réinstallation
 sur le téléphone ou la TV n’est nécessaire pour ajouter le bouton.
@@ -30,14 +42,6 @@ avant la règle reverse_proxy ou le bloc handle général, ajoute cette ligne.
 
 Conserve tes autres règles, ton proxy vers Jellyfin et tes réglages d’accès.
 Adapte le chemin dans le fichier .caddy si tu utilises un autre dossier.
-
-PWA 0.0.3 déjà installée
-Sauvegarde le dossier existant. Copie uniquement www\applications dans
-C:\DragonStream\www. Si tu as conservé la configuration 0.0.3 d’origine,
-remplace aussi dragon-stream.caddy par celui du paquet. Il précise le type
-de fichier APK. Si tu as personnalisé le fichier, reporte seulement le bloc
-@apk et le header associé. Ne remplace pas ton config.json et n’ajoute pas
-deux fois la ligne import.
 
 Après modification des règles
 Dans le dossier de caddy.exe et du Caddyfile actif, lance dans PowerShell
@@ -74,14 +78,17 @@ accès au même domaine. Si tu utilises localhost sur le PC, ouvre le domaine
 HTTPS réel avant de scanner. Le lien TV pointe vers la version indiquée.
 La première installation sur iPhone se fait dans Safari. La page propose
 l’adresse du serveur sans le chemin de la PWA, à renseigner dans l’application.
-Android 0.0.3 utilise une autre signature de test que 0.0.2. Désinstaller
-l’ancienne version supprime les réglages et téléchargements locaux.
+Sur Android, garde la 0.0.3 et installe Dragon Stream Mobile 0.2.0 à côté.
+Reconnecte-toi. Seules les données synchronisées par le serveur sont communes.
+Vérifie le profil, la reprise, les réglages et les téléchargements avant de
+décider de retirer ou non le prototype. Les mises à jour suivantes devront
+afficher Mettre à jour. Si Android demande de désinstaller, annule.
 
 Pour retirer uniquement ce menu, désactive le script et actualise Jellyfin.
 Supprime ensuite www\applications si tu ne veux plus servir la page et l’APK.
 Laisse en place le reste de www et l’import si tu gardes la PWA.
 
 Sources et versions
-https://github.com/floxiby/DragonTV/tree/mobile/applications/applications
-https://github.com/floxiby/DragonTV/tree/mobile/0.0.3/mobile
+https://github.com/floxiby/DragonTV/tree/mobile/0.2.0/applications
+https://github.com/floxiby/DragonTV/tree/mobile/0.2.0/mobile
 https://github.com/floxiby/DragonTV/tree/v0.7.0-alpha01

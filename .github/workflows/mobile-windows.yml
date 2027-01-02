@@ -1,0 +1,16 @@
+name: Vérifier les scripts Windows mobile
+on:
+  push:
+    branches: ['mobile/0.2.0']
+    paths: ['.github/workflows/mobile-windows.yml', 'applications/Mettre-a-jour.ps1', 'tests/mobile/installer.ps1']
+permissions:
+  contents: read
+jobs:
+  installation:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - shell: powershell
+        run: .\tests\mobile\installer.ps1
