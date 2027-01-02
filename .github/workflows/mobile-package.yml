@@ -1,0 +1,81 @@
+name: Signer Dragon Stream Mobile 0.2.0 et assembler le site
+on:
+  push:
+    branches: ['mobile/0.2.0']
+    paths: ['.github/workflows/mobile-package.yml', 'scripts/sign-mobile.sh']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  signature:
+    if: github.repository == 'floxiby/DragonTV' && github.ref == 'refs/heads/mobile/0.2.0'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53337436138
+          name: DragonStream-0.2.0-Android
+          path: packages
+      - name: Vérifier les sources et les tests associés
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY/actions/runs"
+          test "$(gh api "$repo/53336965966" --jq .head_sha)" = '184dde66f8794b6687bda942f057865f85f24d15'
+          test "$(gh api "$repo/53336965966/jobs" --jq '[.jobs[]|select(.name=="Web" or .name=="Tests" or .name=="source")|select(.conclusion=="success")]|length')" = 3
+          for run in 53337436138 53338362534 53341739818 53337260145; do
+            test "$(gh api "$repo/$run" --jq .conclusion)" = success
+          done
+          (cd packages && echo 'ac8f2615ad015fe68c5cc67817105937fe53c688b0fe2d7e8f167ade0cecad1c  DragonStream-Mobile-0.2.0.unsigned' | sha256sum -c -)
+      - name: Signature mobile permanente et contrôle du certificat
+        working-directory: packages
+        env:
+          MOBILE_CERT: ${{ vars.DRAGON_MOBILE_SIGNING_CERT_SHA256 }}
+          MOBILE_KEY: ${{ secrets.DRAGON_MOBILE_SIGNING_KEY }}
+          MOBILE_PASSWORD: ${{ secrets.DRAGON_MOBILE_SIGNING_PASSWORD }}
+          LAST_CODE: ${{ vars.DRAGON_MOBILE_LAST_PUBLISHED_CODE }}
+        run: bash ../scripts/sign-mobile.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: DragonStream-Mobile-0.2.0-APK
+          path: |
+            packages/*.apk
+            packages/*.apk.sha256
+            packages/*.cert-sha256
+          compression-level: 0
+          if-no-files-found: error
+  package:
+    needs: signature
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          name: DragonStream-Mobile-0.2.0-APK
+          path: packages
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53336965966
+          name: DragonStream-0.2.0-Web
+          path: packages
+      - run: |
+          (cd packages && echo '9f78c269011fe3540535e3de46cce888814efccf8a31168474add1695221cc73  DragonStream-Mobile-0.2.0-PWA.zip' | sha256sum -c - && sha256sum -c *.apk.sha256)
+          bash applications/prepare.sh
+          python3 -m venv .venv
+          .venv/bin/pip install playwright==1.56.0
+          .venv/bin/python applications/tests/test.py
+          cp packages/*.cert-sha256 package/
+      - uses: actions/upload-artifact@v6
+        with:
+          name: DragonStream-Applications-0.2.0
+          path: package/
+          compression-level: 6
+          if-no-files-found: error
