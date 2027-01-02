@@ -1,0 +1,35 @@
+Dragon Stream Mobile 0.2.0 pour Android et iPhone
+
+1. Sur le PC Windows ayant acces au depot GitHub, extraire le ZIP puis lancer
+   Finaliser.cmd. Utiliser GitHub CLI (gh) et keytool, comme pour la TV.
+   Si besoin, le script propose la connexion GitHub dans le navigateur.
+   Renseigner un mot de passe unique de 16 caracteres ASCII minimum, sans
+   espace. Si la cle a deja ete creee, utiliser le mot de passe existant.
+   Sauvegarder le fichier suivant sur un support prive, mot de passe separe.
+   %LOCALAPPDATA%\DragonStreamMobile\Signing\dragon-stream-mobile.p12
+   Ne jamais publier ce fichier. Le script configure uniquement les secrets
+   DRAGON_MOBILE_SIGNING_KEY et DRAGON_MOBILE_SIGNING_PASSWORD et la variable
+   DRAGON_MOBILE_SIGNING_CERT_SHA256 du depot floxiby/DragonTV.
+
+2. Attendre la signature, les verifications et le telechargement automatique.
+   Le dossier DragonStream-Mobile-0.2.0 s'ouvre sur le Bureau. L'APK signe est
+   dans www\applications\DragonStream-Mobile-0.2.0.apk.
+   En cas d'erreur, ne pas supprimer la cle. Consulter le traitement epingle
+   https://github.com/floxiby/DragonTV/actions/runs/53342221505
+   Ce script utilise les artefacts temporaires de cette compilation GitHub.
+
+3. Sur le serveur Windows, depuis le dossier recupere, lancer Mettre-a-jour.cmd.
+   Ce script est prevu pour C:\DragonStream\www dedie au site Dragon Stream.
+   Il sauvegarde le site precedent, garde config.json, remplace le dossier www
+   et ne modifie ni Caddy, ni Jellyfin, ni la TV. Voir INSTALLATION.txt dans le
+   dossier telecharge pour les autres configurations.
+
+4. iPhone : fermer la PWA puis reutiliser son icone actuelle. Ne rien effacer.
+   Android : installer Dragon Stream Mobile depuis le bouton Applications
+   de Jellyfin ou le fichier APK. Garder la 0.0.3. Reconnexion necessaire
+   une fois. Les telechargements et reglages locaux restent dans la 0.0.3.
+   A partir de cette 0.2.0, conserver la meme cle pour chaque mise a jour.
+   Ne pas desinstaller en cas d'erreur.
+
+5. Sur le meme profil, tester la reprise d'un film Android vers iPhone puis
+   dans l'autre sens, les pistes, les sous-titres, la rotation et la qualite.
