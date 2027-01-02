@@ -1,0 +1,65 @@
+name: Vérifier la mise à jour Android 19 vers 20
+on:
+  push:
+    branches: ['mobile/0.2.0']
+    paths: ['.github/workflows/mobile-upgrade.yml', 'tests/mobile/emulator.sh']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53337334859
+          name: QA-19-non-distribuable
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53337436138
+          name: DragonStream-0.2.0-Android
+      - name: Signatures temporaires réservées à cet émulateur
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          for key in qa other; do
+            keytool -genkeypair -alias dragon-stream-mobile -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=QA only' -keystore "$key.p12" -storepass emulator
+          done
+          "$tools/apksigner" sign --ks qa.p12 --ks-pass pass:emulator --out qa19.apk previous.unsigned
+          export MOBILE_KEY="$(base64 -w0 qa.p12)"
+          export MOBILE_PASSWORD=emulator
+          export MOBILE_CERT="$(keytool -exportcert -alias dragon-stream-mobile -keystore qa.p12 -storepass emulator | sha256sum | cut -d' ' -f1)"
+          if MOBILE_CERT="$(printf '%064d' 1)" bash scripts/sign-mobile.sh; then exit 1; fi
+          if LAST_CODE=20 bash scripts/sign-mobile.sh; then exit 1; fi
+          LAST_CODE=19 bash scripts/sign-mobile.sh
+          mv DragonStream-Mobile-0.2.0.apk qa20.apk
+          "$tools/apksigner" sign --ks other.p12 --ks-pass pass:emulator --out foreign.apk DragonStream-Mobile-0.2.0.unsigned
+          rm qa.p12 other.p12
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash tests/mobile/emulator.sh
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: Android-20-controles
+          path: |
+            upgraded.png
+            previous.txt
+            current.txt
+            reject.txt
+          if-no-files-found: warn
