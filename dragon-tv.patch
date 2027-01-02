@@ -9307,10 +9307,10 @@ index 0000000000000000000000000000000000000000..afb1f2e3496b23a32ab3e9a1065c8219
 +}
 diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonTvMenuTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonTvMenuTest.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..d64c8ec7df7845cc77e31fa008b3921af56d253d
+index 0000000000000000000000000000000000000000..f6a2179e167d3c836645c725da7a024388503d66
 --- /dev/null
 +++ b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonTvMenuTest.kt
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,154 @@
 +package com.github.damontecres.wholphin.dragon
 +
 +import android.app.Application
@@ -9319,10 +9319,17 @@ index 0000000000000000000000000000000000000000..d64c8ec7df7845cc77e31fa008b3921a
 +import androidx.compose.foundation.layout.width
 +import androidx.compose.runtime.mutableStateOf
 +import androidx.compose.ui.Modifier
++import androidx.compose.ui.input.key.Key
++import androidx.compose.ui.test.ExperimentalTestApi
++import androidx.compose.ui.test.SemanticsNodeInteraction
 +import androidx.compose.ui.test.assertIsDisplayed
++import androidx.compose.ui.test.assertIsEnabled
++import androidx.compose.ui.test.assertIsFocused
 +import androidx.compose.ui.test.junit4.createAndroidComposeRule
 +import androidx.compose.ui.test.onNodeWithText
-+import androidx.compose.ui.test.performClick
++import androidx.compose.ui.test.performKeyInput
++import androidx.compose.ui.test.pressKey
++import androidx.compose.ui.test.requestFocus
 +import androidx.compose.ui.unit.dp
 +import androidx.test.core.app.ApplicationProvider
 +import com.github.damontecres.wholphin.R
@@ -9360,6 +9367,17 @@ index 0000000000000000000000000000000000000000..d64c8ec7df7845cc77e31fa008b3921a
 +        assertTrue(slots.forSize(0).isEmpty())
 +        assertSame(expanded[5], slots.forSize(6)[5])
 +    }
++}
++
++/** TV Material surfaces activate from the focused D-pad key, not a touch tap.
++ * Use the same key injection as the upstream TV Compose test suite. */
++@OptIn(ExperimentalTestApi::class)
++private fun SemanticsNodeInteraction.activateWithRemote() {
++    assertIsDisplayed()
++    assertIsEnabled()
++    requestFocus()
++    assertIsFocused()
++    performKeyInput { pressKey(Key.DirectionCenter) }
 +}
 +
 +/** Regression using the actual Compose menu and vote row, not just DTOs. */
@@ -9413,12 +9431,12 @@ index 0000000000000000000000000000000000000000..d64c8ec7df7845cc77e31fa008b3921a
 +                DialogItem("Report") { selected = "report" },
 +            )
 +        }
-+        compose.onNodeWithText("Trailer").assertIsDisplayed().performClick()
++        compose.onNodeWithText("Trailer").activateWithRemote()
 +        compose.runOnIdle {
 +            assertEquals("trailer", selected)
 +            options.value = base
 +        }
-+        compose.onNodeWithText("Play").assertIsDisplayed().performClick()
++        compose.onNodeWithText("Play").activateWithRemote()
 +        compose.runOnIdle { assertEquals("play", selected) }
 +    }
 +
@@ -9437,9 +9455,14 @@ index 0000000000000000000000000000000000000000..d64c8ec7df7845cc77e31fa008b3921a
 +                }
 +            }
 +        }
-+        compose.onNodeWithText(compose.activity.getString(R.string.dragon_support_vote)).assertIsDisplayed().performClick()
++        compose.onNodeWithText(compose.activity.getString(R.string.dragon_support_vote)).activateWithRemote()
++        // Check the callback first, separately from the changed label's layout.
++        compose.runOnIdle {
++            assertTrue(request.value.voted)
++            assertEquals(2, request.value.votes)
++        }
 +        compose.onNodeWithText(compose.activity.getString(R.string.dragon_support_unvote)).assertIsDisplayed()
-+        compose.runOnIdle { assertEquals(2, request.value.votes) }
++
 +    }
 +}
 diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonUpdateTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonUpdateTest.kt
