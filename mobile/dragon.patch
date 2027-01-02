@@ -387,10 +387,10 @@ index b701b04..fd31089 100644
    try {
      final info = await pkg.PackageInfo.fromPlatform();
 -    return info.version.trim().isNotEmpty ? info.version.trim() : '0.1.0';
-+    return info.version.trim().isNotEmpty ? info.version.trim() : '0.0.3';
++    return info.version.trim().isNotEmpty ? info.version.trim() : '0.2.0';
    } catch (_) {
 -    return '0.1.0';
-+    return '0.0.3';
++    return '0.2.0';
    }
  }
  

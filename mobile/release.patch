@@ -1,0 +1,513 @@
+diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
+index 1054bd2..2a8f44a 100644
+--- a/android/app/build.gradle.kts
++++ b/android/app/build.gradle.kts
+@@ -41,8 +41,8 @@ android {
+ 
+     flavorDimensions += "device"
+     productFlavors {
+-        val baseAppId = "fr.floxiby.dragonstream.mobile"
+-        val baseAppName = "Dragon Stream"
++        val baseAppId = "fr.floxiby.dragonstream.phone"
++        val baseAppName = "Dragon Stream Mobile"
+         // Optional application-id suffix for on-device testing, set through the
+         // environment so an unset build is byte-identical to before:
+         //   MOONFIN_TEST_ID_SUFFIX=.hwtest flutter build apk --flavor mobile --debug
+@@ -93,7 +93,7 @@ android {
+             signingConfig = if (hasReleaseKeystore) {
+                 signingConfigs.getByName("release")
+             } else {
+-                signingConfigs.getByName("debug")
++                null
+             }
+             isMinifyEnabled = true
+             isShrinkResources = true
+diff --git a/lib/ui/screens/home/home_screen.dart b/lib/ui/screens/home/home_screen.dart
+index b8cef5b..4729915 100644
+--- a/lib/ui/screens/home/home_screen.dart
++++ b/lib/ui/screens/home/home_screen.dart
+@@ -1,4 +1,5 @@
+ import 'dart:async';
++import '../../widgets/dragon_update.dart';
+ import 'dart:convert';
+ import 'dart:math' as math;
+ 
+@@ -251,6 +252,9 @@ class _HomeShellState extends State<_HomeShell>
+   void initState() {
+     super.initState();
+     _viewModel = GetIt.instance<HomeViewModel>();
++    WidgetsBinding.instance.addPostFrameCallback((_) {
++      if (mounted) unawaited(DragonUpdate.check(context));
++    });
+     WidgetsBinding.instance.addObserver(this);
+     appRouter.routerDelegate.addListener(_onRouteChanged);
+     _lastObservedPath = appRouter.routerDelegate.currentConfiguration.uri.path;
+@@ -379,6 +383,7 @@ class _HomeShellState extends State<_HomeShell>
+   void didChangeAppLifecycleState(AppLifecycleState state) {
+     if (state == AppLifecycleState.resumed) {
+       _partyRooms?.setForeground(true);
++      if (mounted) unawaited(DragonUpdate.check(context));
+     } else if (state == AppLifecycleState.paused ||
+         state == AppLifecycleState.hidden) {
+       _partyRooms?.setForeground(false);
+diff --git a/lib/ui/screens/playback/video_player_screen.dart b/lib/ui/screens/playback/video_player_screen.dart
+index 0f13d5b..f75b4ef 100644
+--- a/lib/ui/screens/playback/video_player_screen.dart
++++ b/lib/ui/screens/playback/video_player_screen.dart
+@@ -980,12 +980,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
+     _startEndsAtTicker();
+     setImmersive(true);
+     if (PlatformDetection.isMobile) {
+-      // In a Moonbase party a phone held upright shows the chat under the
+-      // video, so the player doesn't lock it sideways.
+-      _forcedLandscape =
+-          _watchParty?.isMoonbase != true || _watchParty?.room == null;
++      // Start with automatic rotation on both phone layouts.
++      _forcedLandscape = false;
+       _applyMobileOrientations();
+-    } else if (!PlatformDetection.isTV) {
++    } else if (!kIsWeb && !PlatformDetection.isTV) {
+       SystemChrome.setPreferredOrientations([
+         DeviceOrientation.landscapeLeft,
+         DeviceOrientation.landscapeRight,
+@@ -1592,6 +1590,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
+     if (PlatformDetection.isIOS) {
+       _pausedBackgroundExit.onLifecycleChanged(lifecycleState);
+     }
++    if (lifecycleState == AppLifecycleState.hidden && (kIsWeb || PlatformDetection.isMobile)) {
++      _manager.checkpointProgress();
++    }
+     if (lifecycleState != AppLifecycleState.resumed) {
+       _cancelTemporarySpeed();
+       _endHeldSeek();
+@@ -1752,10 +1753,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
+     _applyMobileOrientations();
+   }
+ 
+-  /// The landscape lock the player starts with lets go while a folding phone
+-  /// is half open, so the window turns with the phone and the picture can sit
+-  /// above the fold.
++  /// Safari handles rotation itself. Native phones can opt into a lock.
+   void _applyMobileOrientations() {
++    if (kIsWeb) return;
+     final halfOpen = DeviceHinge.status.value == HingeStatus.partiallyOpen;
+     SystemChrome.setPreferredOrientations([
+       DeviceOrientation.landscapeLeft,
+@@ -3029,10 +3029,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
+ 
+   Future<void> _restoreSystemUiForExit() async {
+     setImmersive(false);
+-    // Safari has no screen.orientation.unlock(), so on web this never
+-    // completes and waiting on it would leave the player stuck.
+-    final unlock = SystemChrome.setPreferredOrientations([]);
+-    if (!kIsWeb) await unlock;
++    if (!kIsWeb) await SystemChrome.setPreferredOrientations([]);
+   }
+ 
+   void _updateDisplayPlaying(bool playing) {
+@@ -8018,6 +8015,70 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
+     _showControls();
+   }
+ 
++  Future<void> _showDragonControls() async {
++    _hideTimer?.cancel();
++    final item = _queue.currentItem;
++    final limit = _manager.maxBitrateOverrideMbps;
++    final streams = _currentPlaybackMediaStreams();
++    String selected(String type, int? index, String fallback) {
++      for (final stream in streams) {
++        if (stream['Type'] == type && index != null && stream['Index'] == index) {
++          return (stream['DisplayTitle'] ?? stream['Language'] ?? fallback).toString();
++        }
++      }
++      return fallback;
++    }
++    final choice = await showModalBottomSheet<String>(
++      context: context,
++      useSafeArea: true,
++      isScrollControlled: true,
++      showDragHandle: true,
++      builder: (ctx) => SafeArea(
++        top: false,
++        child: ListView(
++          shrinkWrap: true,
++          children: [
++            ListTile(title: Text('Réglages de lecture', style: Theme.of(ctx).textTheme.titleLarge)),
++            ListTile(
++              leading: const Icon(Icons.high_quality_outlined),
++              title: const Text('Qualité vidéo'),
++              subtitle: Text(limit == null ? 'Automatique' : '$limit Mbit/s'),
++              onTap: () => Navigator.pop(ctx, 'quality'),
++            ),
++            ListTile(
++              leading: const Icon(Icons.audiotrack_outlined),
++              title: const Text('Piste audio'),
++              subtitle: Text(selected('Audio', _manager.audioStreamIndex, 'Par défaut')),
++              onTap: () => Navigator.pop(ctx, 'audio'),
++            ),
++            ListTile(
++              leading: const Icon(Icons.subtitles_outlined),
++              title: const Text('Sous-titres'),
++              subtitle: Text(!_hasSubtitleChoices ? 'Indisponibles' :
++                selected('Subtitle', _manager.subtitleStreamIndex, _subtitleActive ? 'Activés' : 'Désactivés')),
++              enabled: _hasSubtitleChoices,
++              onTap: () => Navigator.pop(ctx, 'subs'),
++            ),
++            ListTile(
++              leading: const Icon(Icons.screen_rotation),
++              title: const Text('Rotation'),
++              subtitle: Text(kIsWeb ? 'Automatique selon le réglage du téléphone' :
++                (_forcedLandscape ? 'Paysage verrouillé' : 'Automatique')),
++              onTap: kIsWeb ? null : () => Navigator.pop(ctx, 'rotation'),
++            ),
++          ],
++        ),
++      ),
++    );
++    if (!mounted) return;
++    _showControls();
++    if (!identical(item, _queue.currentItem)) return;
++    if (choice == 'quality') _showBitrateSelector();
++    if (choice == 'audio') _showTrackSelector(audio: true);
++    if (choice == 'subs') _showTrackSelector(audio: false);
++    if (choice == 'rotation') _toggleOrientationLock();
++  }
++
+   void _showBitrateSelector() {
+     final l10n = AppLocalizations.of(context);
+     final options = <int?>[null, 40, 20, 12, 8, 4, 2];
+@@ -8056,10 +8117,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
+     final current = _manager.maxBitrateOverrideMbps;
+     return _controlButton(
+       Icons.video_settings_outlined,
+-      onPressed: _showBitrateSelector,
++      onPressed: PlatformDetection.useMobileUi ? _showDragonControls : _showBitrateSelector,
++      onLongPress: PlatformDetection.useMobileUi ? _showBitrateSelector : null,
+       size: iconSize,
+       extent: extent,
+-      tooltip: tooltip,
++      tooltip: PlatformDetection.useMobileUi ? 'Réglages de lecture' : tooltip,
+       focusNode: focusNode,
+       onRightBoundary: onRightBoundary,
+       iconColor: current != null ? AppColorScheme.accent : Colors.white,
+diff --git a/lib/ui/screens/settings/panel/about_category_screen.dart b/lib/ui/screens/settings/panel/about_category_screen.dart
+index aa5a0e7..e289e37 100644
+--- a/lib/ui/screens/settings/panel/about_category_screen.dart
++++ b/lib/ui/screens/settings/panel/about_category_screen.dart
+@@ -35,15 +35,24 @@ class _AboutCategoryScreen extends StatelessWidget {
+                 trailing: const SizedBox.shrink(),
+                 onTap: () => AfterHoursTrigger.press(context),
+               ),
+-              if (AppDistribution.supportsInAppUpdates)
+-                const _CheckForUpdatesTile(),
++              _TvSettingsListTile(
++                leading: const Icon(Icons.system_update_alt),
++                title: const Text('Rechercher une mise à jour'),
++                subtitle: const Text('Dragon Stream Mobile'),
++                onTap: () => DragonUpdate.check(context, manual: true),
++              ),
++              _TvSettingsListTile(
++                leading: const Icon(Icons.history),
++                title: const Text('Nouveautés'),
++                onTap: () => DragonUpdate.history(context),
++              ),
+               _TvSettingsListTile(
+                 leading: const Icon(Icons.code),
+                 title: Text(l10n.sourceCode),
+-                subtitle: Text(l10n.sourceCodeUrl),
++                subtitle: const Text('floxiby/DragonTV · mobile/0.2.0'),
+                 onTap: () => showQrOrLaunch(
+                   context,
+-                  url: 'https://github.com/Moonfin-Client/Moonfin-Core',
++                  url: 'https://github.com/floxiby/DragonTV/tree/mobile/0.2.0/mobile',
+                   title: l10n.sourceCode,
+                 ),
+               ),
+@@ -53,7 +62,7 @@ class _AboutCategoryScreen extends StatelessWidget {
+                 subtitle: Text(l10n.settingsReportAnIssueSubtitle),
+                 onTap: () => showQrOrLaunch(
+                   context,
+-                  url: 'https://github.com/Moonfin-Client/Moonfin-Core/issues',
++                  url: 'https://github.com/floxiby/DragonTV/issues',
+                   title: l10n.settingsReportAnIssue,
+                 ),
+               ),
+diff --git a/lib/ui/screens/settings/settings_side_panel.dart b/lib/ui/screens/settings/settings_side_panel.dart
+index f6dcfd0..e7bebbd 100644
+--- a/lib/ui/screens/settings/settings_side_panel.dart
++++ b/lib/ui/screens/settings/settings_side_panel.dart
+@@ -1,4 +1,5 @@
+ import 'dart:async';
++import '../../widgets/dragon_update.dart';
+ import 'dart:convert';
+ 
+ import 'package:custom_tv_text_field/custom_tv_text_field.dart';
+diff --git a/lib/ui/widgets/dragon_update.dart b/lib/ui/widgets/dragon_update.dart
+new file mode 100644
+index 0000000..2c43bd6
+--- /dev/null
++++ b/lib/ui/widgets/dragon_update.dart
+@@ -0,0 +1,145 @@
++import 'dart:async';
++import 'dart:convert';
++import 'package:flutter/foundation.dart';
++import 'package:flutter/material.dart';
++import 'package:get_it/get_it.dart';
++import 'package:http/http.dart' as http;
++import 'package:url_launcher/url_launcher.dart';
++import '../../auth/repositories/server_repository.dart';
++import '../../auth/repositories/session_repository.dart';
++
++class DragonRelease {
++  static const appId = 'fr.floxiby.dragonstream.phone';
++  static const installed = '0.2.0';
++  static const build = 20;
++  static const changes = [
++    'Mises à jour depuis À propos, sans effacer les réglages.',
++    'Qualité, audio, sous-titres et rotation regroupés dans le lecteur.',
++    'Envoi de la progression à Jellyfin dès la pause ou le passage en arrière-plan.',
++  ];
++  final String version;
++  final int code;
++  final List<String> notes;
++  const DragonRelease._(this.version, this.code, this.notes);
++
++  factory DragonRelease.parse(String data) {
++    if (data.length > 16384) throw const FormatException();
++    final json = jsonDecode(data);
++    if (json is! Map || json['id'] != appId || json['build'] is! int ||
++        json['build'] < 1 || json['build'] > 2100000000 ||
++        json['version'] is! String ||
++        !RegExp(r'^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$').hasMatch(json['version'])) {
++      throw const FormatException();
++    }
++    final notes = json['notes'];
++    if (notes is! List || notes.length > 8 ||
++        notes.any((v) => v is! String || v.length > 240)) {
++      throw const FormatException();
++    }
++    return DragonRelease._(json['version'], json['build'], notes.cast<String>());
++  }
++
++  bool get newer {
++    if (code <= build) return false;
++    final here = installed.split('.').map(int.parse).toList();
++    final next = version.split('.').map(int.parse).toList();
++    for (var i = 0; i < 3; i++) {
++      if (next[i] != here[i]) return next[i] > here[i];
++    }
++    return false;
++  }
++
++  static Uri root(Uri server) {
++    if (server.userInfo.isNotEmpty || server.host.isEmpty ||
++        (server.scheme != 'https' && !(server.scheme == 'http' &&
++        ['localhost', '127.0.0.1'].contains(server.host)))) {
++      throw const FormatException();
++    }
++    return Uri.parse('${server.origin}/dragon-stream/');
++  }
++  Uri target(Uri server, {required bool web}) => root(server).resolve(
++    web ? '?version=$code' : 'applications/DragonStream-Mobile-$version.apk',
++  );
++}
++
++class DragonUpdate {
++  static DateTime? last;
++  static bool busy = false;
++
++  static Uri _root() {
++    if (kIsWeb) return DragonRelease.root(Uri.base);
++    final id = GetIt.instance<SessionRepository>().activeServerId;
++    if (id == null) throw const FormatException();
++    final server = GetIt.instance<ServerRepository>().getServer(id);
++    if (server == null) throw const FormatException();
++    return DragonRelease.root(Uri.parse(server.address));
++  }
++
++  static Future<void> check(BuildContext context, {bool manual = false}) async {
++    bool visible() => context.mounted && ModalRoute.of(context)?.isCurrent == true &&
++        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
++    if (!visible() || busy || (!manual && last != null &&
++        DateTime.now().difference(last!) < const Duration(hours: 6))) return;
++    busy = true;
++    final client = http.Client();
++    try {
++      final root = _root();
++      final uri = root.resolve('mobile-release.json?t=${DateTime.now().millisecondsSinceEpoch}');
++      final request = http.Request('GET', uri)..followRedirects = false;
++      final response = await client.send(request).timeout(const Duration(seconds: 6));
++      if (response.statusCode != 200 || (response.contentLength ?? 0) > 16384) {
++        throw const FormatException();
++      }
++      final bytes = await response.stream.expand<int>((chunk) => chunk)
++          .take(16385).toList().timeout(const Duration(seconds: 5));
++      if (bytes.length > 16384) throw const FormatException();
++      final next = DragonRelease.parse(utf8.decode(bytes));
++      if (!visible() || root != _root()) return;
++      last = DateTime.now();
++      if (!next.newer) {
++        if (manual) await _message(context, 'Dragon Stream ${DragonRelease.installed}',
++            'Aucune version plus récente disponible.');
++        return;
++      }
++      final accepted = await showDialog<bool>(
++        context: context,
++        builder: (ctx) => AlertDialog(
++          scrollable: true,
++          title: Text('Dragon Stream ${next.version} disponible'),
++          content: Text([
++            ...next.notes,
++            kIsWeb ? 'Recharger maintenant sans retirer l’icône ?' :
++              'Télécharger l’APK sur ${root.host} puis confirmer la mise à jour dans Android. Si Android demande de désinstaller, annule.',
++          ].join('\n\n')),
++          actions: [
++            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Plus tard')),
++            FilledButton(onPressed: () => Navigator.pop(ctx, true),
++              child: Text(kIsWeb ? 'Recharger' : 'Télécharger')),
++          ],
++        ),
++      );
++      if (accepted == true && visible() && root == _root()) {
++        final opened = await launchUrl(next.target(root, web: kIsWeb),
++            mode: kIsWeb ? LaunchMode.platformDefault : LaunchMode.externalApplication,
++            webOnlyWindowName: '_self');
++        if (!opened && visible()) await _message(context, 'Ouverture impossible', 'Réessaie depuis la page Applications.');
++      }
++    } catch (_) {
++      if (manual && visible()) await _message(context, 'Vérification impossible',
++          'Vérifie ta connexion et la disponibilité de Dragon Stream sur ce serveur HTTPS.');
++    } finally {
++      client.close();
++      busy = false;
++    }
++  }
++
++  static Future<void> _message(BuildContext context, String title, String body) async {
++    await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
++      scrollable: true, title: Text(title), content: Text(body),
++      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Fermer'))],
++    ));
++  }
++  static Future<void> history(BuildContext context) => _message(context, 'Nouveautés',
++      ['Version ${DragonRelease.installed}', ...DragonRelease.changes,
++       'Version 0.0.3', 'Première interface commune Android et iPhone, connexion et profils Jellyfin.'].join('\n\n'));
++}
+diff --git a/packages/playback_core/lib/src/playback_manager.dart b/packages/playback_core/lib/src/playback_manager.dart
+index 554483d..0f076b6 100644
+--- a/packages/playback_core/lib/src/playback_manager.dart
++++ b/packages/playback_core/lib/src/playback_manager.dart
+@@ -4564,7 +4564,15 @@ class PlaybackManager implements AudioOwnable {
+     _viewerPaused = true;
+     _viewerPausedAt = clock();
+     if (await _maybeIntercept(TransportAction.pause)) return;
++    final generation = _progressGeneration;
+     await _backend?.pause();
++    if (generation != null && _viewerPaused) _reportProgress(generation);
++  }
++
++  // Reuse the current session's queue, which rejects stopped/replaced items.
++  void checkpointProgress() {
++    final generation = _progressGeneration;
++    if (generation != null) _reportProgress(generation);
+   }
+ 
+   Future<bool> _waitForMediaReady({
+diff --git a/pubspec.yaml b/pubspec.yaml
+index d42f12b..77e88f2 100644
+--- a/pubspec.yaml
++++ b/pubspec.yaml
+@@ -1,7 +1,7 @@
+ name: moonfin
+ description: "Dragon Stream Mobile, based on Moonfin Core 3.2.0"
+ publish_to: 'none'
+-version: 0.0.3+3
++version: 0.2.0+20
+ 
+ moonfin:
+   beta: false
+diff --git a/test/dragon_update_test.dart b/test/dragon_update_test.dart
+new file mode 100644
+index 0000000..5de95ba
+--- /dev/null
++++ b/test/dragon_update_test.dart
+@@ -0,0 +1,33 @@
++import 'dart:convert';
++import 'dart:io';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:moonfin/ui/widgets/dragon_update.dart';
++void main() {
++  DragonRelease release(String v,int code,{String id = DragonRelease.appId}) =>
++      DragonRelease.parse(jsonEncode({'id':id,'version':v,'build':code,'notes':[], 'url':'https://example.net/fake.apk'}));
++  test('published manifest matches this binary', () {
++    final current = DragonRelease.parse(File('web/mobile-release.json').readAsStringSync());
++    expect(current.code, DragonRelease.build);
++    expect(current.version, DragonRelease.installed);
++    expect(current.newer, isFalse);
++    expect(File('pubspec.yaml').readAsStringSync(), contains('version: ${current.version}+${current.code}'));
++  });
++  test('both the version and the code have to increase', () {
++    expect(release('0.2.1',21).newer,isTrue);
++    expect(release('0.10.0',100).newer,isTrue);
++    expect(release('0.1.1',21).newer,isFalse);
++    expect(release('0.2.1',20).newer,isFalse);
++    expect(release('0.2.0',21).newer,isFalse);
++  });
++  test('invalid versions, non TLS servers and foreign apps are rejected', () {
++    expect(() => release('../0.2.1',21),throwsFormatException);
++    expect(() => release('0.2.1',21,id:'tv'),throwsFormatException);
++    expect(() => DragonRelease.root(Uri.parse('http://example.org')),throwsFormatException);
++  });
++  test('only fixed same-origin upgrade paths are used', () {
++    final server = Uri.parse('https://host:8100/jellyfin?token=private');
++    final r = release('0.2.1',21);
++    expect(r.target(server,web:false).toString(),'https://host:8100/dragon-stream/applications/DragonStream-Mobile-0.2.1.apk');
++    expect(r.target(server,web:true).toString(),'https://host:8100/dragon-stream/?version=21');
++  });
++}
+diff --git a/test/playback/playback_manager_stale_session_test.dart b/test/playback/playback_manager_stale_session_test.dart
+index d8d7feb..ea07cc9 100644
+--- a/test/playback/playback_manager_stale_session_test.dart
++++ b/test/playback/playback_manager_stale_session_test.dart
+@@ -498,6 +498,25 @@ void main() {
+     },
+   );
+ 
++  testWidgets('Dragon checkpoints on pause and hide, never after stop', (tester) async {
++    final service = _TestService();
++    final manager = _manager(_TestBackend(), _TestResolver(), service);
++    final item = {'Id': 'resume', 'Type': 'Movie'};
++    manager.checkpointProgress();
++    await manager.playItems(<dynamic>[item]);
++    await manager.pause();
++    await tester.pump();
++    expect(service.reportedVolumes, hasLength(1));
++    manager.checkpointProgress();
++    await tester.pump();
++    expect(service.reportedVolumes, hasLength(2));
++    await manager.stopForBackground(item);
++    manager.checkpointProgress();
++    await tester.pump();
++    expect(service.reportedVolumes, hasLength(2));
++    manager.dispose();
++  });
++
+   testWidgets('only explicit volume changes request prompt reporting', (
+     tester,
+   ) async {
+diff --git a/web/mobile-release.json b/web/mobile-release.json
+new file mode 100644
+index 0000000..29205b8
+--- /dev/null
++++ b/web/mobile-release.json
+@@ -0,0 +1,10 @@
++{
++  "id": "fr.floxiby.dragonstream.phone",
++  "version": "0.2.0",
++  "build": 20,
++  "notes": [
++    "Vérification des mises à jour depuis À propos.",
++    "Réglages du lecteur regroupés et rotation automatique.",
++    "Progression signalée à Jellyfin dès la pause ou le passage en arrière-plan."
++  ]
++}

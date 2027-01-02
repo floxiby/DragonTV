@@ -1,4 +1,4 @@
-Dragon Stream Mobile 0.0.3 pour iPhone et Android
+Dragon Stream Mobile 0.2.0 pour iPhone et Android
 ================================================
 
 Sur le PC Windows hébergeant Caddy et Jellyfin
@@ -46,7 +46,8 @@ Sur les deux téléphones
 
 Mise à jour et retrait
 
-Remplacer le dossier www complet après sauvegarde. Fermer puis relancer l'app.
+Conserver www\applications et www\config.json lors de la mise à jour de la PWA seule.
+Fermer puis relancer depuis l’icône existante, sans vider les données du site.
 Pour retirer la PWA du serveur, retirer la ligne import, valider et recharger Caddy.
 Code source et licence GPL de la version dérivée de Moonfin Core 3.2.0
-https://github.com/floxiby/DragonTV/tree/mobile/0.0.3/mobile
+https://github.com/floxiby/DragonTV/tree/mobile/0.2.0/mobile

@@ -10,6 +10,11 @@ handle_path /dragon-stream/* {
     header @wasm Content-Type application/wasm
     @module path *.mjs
     header @module Content-Type application/javascript
+    @apk path /applications/*.apk
+    header @apk {
+        Content-Type application/vnd.android.package-archive
+        Content-Disposition attachment
+    }
     encode zstd gzip
     file_server
 }
