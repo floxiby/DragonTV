@@ -1,8 +1,18 @@
-# Dragon Stream 0.6.0-alpha01
+# Dragon Stream 0.7.0-alpha01
 
-**Statut : développement de la 0.6.0.** La 0.3.0-alpha01 a été validée sur TV ; la [publication signée 0.4.0-alpha01](https://github.com/floxiby/DragonTV/actions/runs/52983907928) a réussi. Le lot 0.5.0 Media Support et tout nouveau raccordement à un plugin sont reportés à la finalisation des plugins serveur. La 0.6.0 cible exclusivement l'expérience native Android TV.
+**Statut : développement de la 0.7.0.** La [publication signée 0.6.0-alpha01](https://github.com/floxiby/DragonTV/actions/runs/53043780349) a réussi. Le lot 0.7.0 reprend les intégrations reportées, sur la base des contrats utilisateur des plugins serveur, sans reproduire leurs pages Web. Les essais TV de la 0.6.0 et de la 0.7.0 restent à confirmer.
 
 Application Android TV / Google TV dérivée de Wholphin. Base : [Wholphin v1.1.2](https://github.com/damontecres/Wholphin/tree/v1.1.2), commit `c530f5c5f6092880fb21ab29b4f300a74aa66b3b`. Licence GPL-2.0 : voir LICENSE et le dépôt source amont. Les noms, crédits et licences amont sont conservés dans le code. L'application a un identifiant indépendant (`fr.dragon.tv.debug` en debug, `fr.dragon.tv` en release).
+
+## Nouveautés 0.7.0-alpha01
+
+- Media Support : page native de demandes et votes (liste et filtre personnel, catégories et recherche films/séries fournies par le serveur, confirmation explicite, doublons et contenus déjà disponibles), signalements généraux et liés à un média depuis le menu contextuel, suivi de ses signalements. Contrat versionné /MediaSupport/integration/v1 et routes utilisateur /ContentRequests et /MediaSupport/issues. Les demandes de langues avancées restent dans Media Support Web.
+- Hover Preview : recherche des bandes-annonces uniquement à l'ouverture du menu contextuel d'un film, d'une série ou d'un épisode. Lecture locale dans le lecteur existant, ou ouverture explicite de l'application externe pour YouTube, Dailymotion, Vimeo (URL canonique vérifiée, sans jeton Jellyfin). Aucun autoplay au focus, aucune WebView, aucun appel administrateur. Les badges techniques et la disposition de fiche seront traités dans le lot interface.
+- Watching Wrapped : affiche le bilan personnel disponible et publié selon le statut du serveur, durée de visionnage, compteurs et préférences, sans recalcul local. Vérifie le profil, la période et le caractère non-preview ; exclut les données collectives et les routes administrateur. Contrat 0.1.12 vérifié dans les sources, 0.1.13 à confirmer sur le serveur. Les histoires animées, thèmes et images de récapitulatif restent côté Web.
+- Watch Finder 1.1.2 : les noms d’affichage Bonfire proviennent du serveur ; la réponse des thèmes vide peut contenir plus de 80 éléments, le client en affiche au plus 80. Résultats de recherche invalidés lorsqu’on modifie la requête.
+- Studio Collections 2.0 : les routes d’accueil, groupes et médias utilisées par l’intégration existante sont conservées ; Collection Shuffle reste via HSS, Avatar Sync reste transparent via Bonfire et Jellyfin. Watch Control 1.0 reste inchangé.
+- Collection Completer 0.8.1 : l’API de gestion requiert RequiresElevation ; pas d’accès TV à l’administration. La recherche Media Support permet déjà les demandes de titres à venir. Server Branding : aucune route publique de ressources native confirmée dans les sources consultées, conservation de l'identité Dragon Stream en attendant un contrat public dédié. Library Quality : aucun écran.
+- Détection optionnelle et indépendante après authentification, session et token vérifiés aux deux extrémités, requêtes annulables, aucun changement de package Android ni de signature. Paramètres reste dernier. Tests HTTP des nouveaux contrats, accès refusé, doublons, votes, URLs externes, profils et période Wrapped, catalogue de thèmes étendu.
 
 ## Nouveautés 0.6.0-alpha01
 
@@ -136,5 +146,8 @@ Le workflow `.github/workflows/build.yml` reprend ces opérations sur un runner 
 - 0.3.0 : identité Dragon Stream et navigation améliorée. Validée (alpha01).
 - 0.4.0 : Watch Control / Watch Finder ; démarrage plus rapide et Paramètres en dernier. Intégrations publiées en DEV ; validation TV à confirmer.
 - 0.5.0 : Media Support, reporté avec les autres intégrations jusqu’à finalisation des plugins.
-- 0.6.0 : optimisation, accessibilité et personnalisation. En cours de validation.
+- 0.6.0 : optimisation, accessibilité et personnalisation. Publiée en DEV ; validation TV à confirmer.
+- 0.7.0 : intégrations utilisateur natives. En cours de validation.
+- 0.8.0 : finalisation de l’interface.
+- 1.0.0-RC : tests de stabilité et sécurité.
 - 1.0.0 : release stable.

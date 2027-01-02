@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index 8e8b259fa9d825454128dae3d811b95c43dd15e8..f94ab9b5f168abe01100bf1549174978009c64b8 100644
+index 8e8b259fa9d825454128dae3d811b95c43dd15e8..5a889e145eec7e78c35d44cdcafaa3d7890e4ec9 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -72,11 +72,11 @@ configure<ApplicationExtension> {
@@ -12,8 +12,8 @@ index 8e8b259fa9d825454128dae3d811b95c43dd15e8..f94ab9b5f168abe01100bf1549174978
          targetSdk = libs.versions.targetSdk.getInt()
 -        versionCode = gitTags.trim().lines().size
 -        versionName = gitDescribe.trim().removePrefix("v").ifBlank { "0.0.0" }
-+        versionCode = 9
-+        versionName = "0.6.0-alpha01"
++        versionCode = 10
++        versionName = "0.7.0-alpha01"
          testInstrumentationRunner = "com.github.damontecres.wholphin.test.WholphinTestRunner"
  
          buildConfigField("long", "BUILD_TIME", System.currentTimeMillis().toString())
@@ -1152,6 +1152,613 @@ index 0000000000000000000000000000000000000000..06a129168dc078cde67385e8044a8767
 +    onBonfireStatus(enabled)
 +    return if (enabled && loadProfiles()) emptyList() else loadPublicUsers()
 +}
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonPluginApi.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonPluginApi.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..1b17d3fb49d93d4bc2221bbc4707f517538d4a94
+--- /dev/null
++++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonPluginApi.kt
+@@ -0,0 +1,166 @@
++package com.github.damontecres.wholphin.dragon
++
++import kotlinx.serialization.Serializable
++import java.util.UUID
++
++@Serializable internal data class PluginError(val code: String? = null)
++@Serializable internal data class SupportCategory(val id: String, val name: String, val kinds: List<String>)
++@Serializable internal data class SupportInfo(val version: Int, val categories: List<SupportCategory>)
++@Serializable internal data class SupportHit(
++    val title: String, val year: Int = 0, val tmdbId: String? = null,
++    val tmdbKind: String, val imdbId: String? = null, val source: String? = null,
++)
++@Serializable internal data class SupportCreate(
++    val kind: String, val title: String, val year: Int? = null,
++    val tmdbId: String? = null, val imdbId: String? = null, val categoryId: String,
++)
++@Serializable internal data class SupportCreated(val id: String, val status: String? = null, val created: Boolean? = null)
++@Serializable internal data class SupportRequest(
++    val id: String, val title: String, val year: Int = 0, val category: String = "",
++    val status: String, val archived: Boolean = false, val votes: Int = 0,
++    val voted: Boolean = false, val mine: Boolean = false, val requestType: String = "content",
++    val trackLanguage: String? = null,
++)
++@Serializable internal data class SupportBoard(val requests: List<SupportRequest>)
++@Serializable internal data class SupportVoteInput(val vote: Boolean)
++@Serializable internal data class SupportVoteResult(val votes: Int, val voted: Boolean)
++@Serializable internal data class SupportIssueInput(val title: String, val explanation: String, val itemId: String? = null)
++@Serializable internal data class SupportIssue(val id: String, val title: String, val explanation: String, val status: String)
++@Serializable internal data class TrailerChoice(val provider: String, val url: String? = null, val localId: String? = null)
++@Serializable internal data class WrappedStatus(val banner: Boolean, val key: String? = null)
++@Serializable internal data class WrappedRank(val name: String, val seconds: Double = 0.0, val count: Int = 0)
++@Serializable internal data class WrappedPersonal(
++    val userId: String, val seconds: Double = 0.0, val movies: Int = 0, val episodes: Int = 0,
++    val seasons: Int = 0, val series: Int = 0, val activeDays: Int = 0,
++    val moviesTop: List<WrappedRank> = emptyList(), val seriesTop: List<WrappedRank> = emptyList(),
++    val genres: List<WrappedRank> = emptyList(),
++)
++@Serializable internal data class WrappedReport(
++    val key: String, val partial: Boolean = false, val preview: Boolean = false, val report: WrappedPersonal,
++)
++
++internal object DragonPluginContract {
++    private val categoryId = Regex("[A-Za-z0-9_-]{1,80}")
++    private val tmdb = Regex("[0-9]{1,12}")
++    private val imdb = Regex("tt[0-9]{5,15}")
++    private val period = Regex("[0-9]{4}(-H1)?")
++
++    fun info(raw: SupportInfo): SupportInfo {
++        if (raw.version != 1 || raw.categories.size > 100) throw WatchApiException()
++        val cats = raw.categories.filter {
++            it.id.matches(categoryId) && it.name.isNotBlank() && it.name.length <= 80 &&
++                it.kinds.isNotEmpty() && it.kinds.all { k -> k in setOf("movie", "tv") }
++        }.distinctBy { it.id }
++        return raw.copy(categories = cats)
++    }
++
++    fun hit(value: SupportHit, category: SupportCategory, kind: String): SupportHit? =
++        value.takeIf {
++            kind in category.kinds && it.tmdbKind == kind && it.title.isNotBlank() && it.title.length <= 300 &&
++                it.year in 0..2200 &&
++                (it.tmdbId?.matches(tmdb) == true || it.imdbId?.matches(imdb) == true)
++        }?.copy(tmdbId = value.tmdbId?.takeIf { it.matches(tmdb) }, imdbId = value.imdbId?.takeIf { it.matches(imdb) })
++
++    fun create(category: SupportCategory, value: SupportHit): SupportCreate {
++        val h = hit(value, category, value.tmdbKind) ?: throw WatchApiException()
++        if (!category.id.matches(categoryId)) throw WatchApiException()
++        return SupportCreate(h.tmdbKind, h.title, h.year.takeIf { it > 0 }, h.tmdbId, h.imdbId, category.id)
++    }
++
++    fun issue(title: String, explanation: String, item: UUID?): SupportIssueInput {
++        val t = title.trim(); val e = explanation.trim()
++        if (t.length !in 1..150 || e.length !in 1..4000 || item == UUID(0, 0)) throw WatchApiException()
++        return SupportIssueInput(t, e, item?.toString())
++    }
++
++    fun trailer(value: TrailerChoice): TrailerChoice? {
++        if (value.provider == "local") {
++            val local = runCatching { watchGuid(value.localId ?: "") }.getOrNull() ?: return null
++            return TrailerChoice("local", null, local.toString())
++        }
++        // Canonical allowlisted URLs returned by TrailerRules.cs, no token, no arbitrary external scheme.
++        val pattern = when (value.provider) {
++            "youtube" -> Regex("https://www\\.youtube\\.com/watch\\?v=[A-Za-z0-9_-]{11}")
++            "dailymotion" -> Regex("https://www\\.dailymotion\\.com/video/[A-Za-z0-9]+")
++            "vimeo" -> Regex("https://vimeo\\.com/[0-9]+")
++            else -> return null
++        }
++        val url = value.url?.takeIf { it.matches(pattern) } ?: return null
++        return TrailerChoice(value.provider, url, null)
++    }
++
++    fun visibleWrapped(value: WrappedStatus): WrappedStatus? =
++        value.takeIf { it.banner && it.key?.matches(period) == true }
++
++    fun wrapped(value: WrappedReport, owner: WatchSession, key: String): WrappedReport {
++        val r = value.report
++        if (!key.matches(period) || value.key != key || value.preview ||
++            watchGuid(r.userId) != owner.userId || !r.seconds.isFinite() || r.seconds < 0 ||
++            listOf(r.movies, r.episodes, r.seasons, r.series, r.activeDays).any { it < 0 }) throw WatchApiException()
++        fun ranks(rows: List<WrappedRank>) = rows.filter {
++            it.name.isNotBlank() && it.name.length <= 256 && it.seconds.isFinite() && it.seconds >= 0 && it.count >= 0
++        }.take(5)
++        return value.copy(report = r.copy(moviesTop = ranks(r.moviesTop), seriesTop = ranks(r.seriesTop), genres = ranks(r.genres)))
++    }
++}
++
++internal suspend fun DragonWatchApi.supportInfo(s: WatchSession): SupportInfo =
++    DragonPluginContract.info(WatchContract.decode(call(s, listOf("MediaSupport", "integration", "v1"))))
++
++internal suspend fun DragonWatchApi.supportSearch(s: WatchSession, category: SupportCategory, kind: String, term: String): List<SupportHit> {
++    val q = term.trim()
++    if (q.length !in 2..150 || kind !in category.kinds) throw WatchApiException()
++    val result: List<SupportHit> = WatchContract.decode(call(s, listOf("ContentRequests", "search"), slow = true,
++        query = mapOf("category" to category.id, "kind" to kind, "q" to q, "source" to "auto")))
++    return result.mapNotNull { DragonPluginContract.hit(it, category, kind) }
++        .distinctBy { it.tmdbId ?: it.imdbId }.take(60)
++}
++
++internal suspend fun DragonWatchApi.supportCreate(s: WatchSession, category: SupportCategory, hit: SupportHit): SupportCreated {
++    val input = DragonPluginContract.create(category, hit)
++    val result: SupportCreated = WatchContract.decode(call(s, listOf("MediaSupport", "integration", "v1", "requests"),
++        WatchContract.json.encodeToString(SupportCreate.serializer(), input), slow = true))
++    watchGuid(result.id)
++    if (result.created != true || result.status != "pending") throw WatchApiException()
++    return result
++}
++
++internal suspend fun DragonWatchApi.supportBoard(s: WatchSession): List<SupportRequest> {
++    val result: SupportBoard = WatchContract.decode(call(s, listOf("ContentRequests", "board"), slow = true))
++    return result.requests.filter { runCatching { watchGuid(it.id) }.isSuccess && it.title.isNotBlank() && it.title.length <= 500 && it.votes >= 0 }
++        .distinctBy { it.id }.take(1000)
++}
++
++internal suspend fun DragonWatchApi.supportVote(s: WatchSession, request: SupportRequest, vote: Boolean): SupportVoteResult {
++    if (request.mine || request.archived) throw WatchApiException()
++    val value: SupportVoteResult = WatchContract.decode(call(s, listOf("ContentRequests", "requests", watchId(request.id), "vote"),
++        WatchContract.json.encodeToString(SupportVoteInput.serializer(), SupportVoteInput(vote)), verb = "PUT"))
++    if (value.votes < 0 || value.voted != vote) throw WatchApiException()
++    return value
++}
++
++internal suspend fun DragonWatchApi.supportIssue(s: WatchSession, title: String, explanation: String, item: UUID?): SupportCreated {
++    val result: SupportCreated = WatchContract.decode(call(s, listOf("MediaSupport", "issues"),
++        WatchContract.json.encodeToString(SupportIssueInput.serializer(), DragonPluginContract.issue(title, explanation, item))))
++    watchGuid(result.id)
++    return result
++}
++
++internal suspend fun DragonWatchApi.supportIssues(s: WatchSession): List<SupportIssue> {
++    val result: List<SupportIssue> = WatchContract.decode(call(s, listOf("MediaSupport", "issues", "mine"), slow = true))
++    return result.filter { runCatching { watchGuid(it.id) }.isSuccess && it.title.length in 1..150 && it.explanation.length <= 4000 }
++        .distinctBy { it.id }.take(500)
++}
++
++internal suspend fun DragonWatchApi.trailers(s: WatchSession, id: UUID): List<TrailerChoice> {
++    val result: List<TrailerChoice> = WatchContract.decode(call(s, listOf("HoverPreview", "Trailers", id.toString())))
++    return result.mapNotNull(DragonPluginContract::trailer).distinct().take(20)
++}
++
++internal suspend fun DragonWatchApi.wrappedStatus(s: WatchSession): WrappedStatus? =
++    DragonPluginContract.visibleWrapped(WatchContract.decode(call(s, listOf("JellyfinWrapped", "status"))))
++
++internal suspend fun DragonWatchApi.wrappedReport(s: WatchSession, status: WrappedStatus): WrappedReport {
++    val key = DragonPluginContract.visibleWrapped(status)?.key ?: throw WatchApiException()
++    return DragonPluginContract.wrapped(WatchContract.decode(call(s, listOf("JellyfinWrapped", "report", key), slow = true)), s, key)
++}
+diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonPluginPages.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonPluginPages.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..12e1d01788101e6579de67e48efed60b66057f91
+--- /dev/null
++++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonPluginPages.kt
+@@ -0,0 +1,429 @@
++package com.github.damontecres.wholphin.dragon
++
++import android.content.Intent
++import android.net.Uri
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.PaddingValues
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.LazyRow
++import androidx.compose.foundation.lazy.items
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.collectAsState
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.focus.FocusRequester
++import androidx.compose.ui.focus.focusRequester
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.unit.dp
++import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
++import androidx.tv.material3.Button
++import androidx.tv.material3.MaterialTheme
++import androidx.tv.material3.Text
++import com.github.damontecres.wholphin.R
++import com.github.damontecres.wholphin.ui.components.BasicDialog
++import com.github.damontecres.wholphin.ui.components.EditTextBox
++import com.github.damontecres.wholphin.ui.nav.Destination
++import com.github.damontecres.wholphin.ui.tryRequestFocus
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.launch
++import java.util.UUID
++
++private fun pluginFailure(e: Exception): Int = when {
++    (e as? WatchApiException)?.code == "duplicate" -> R.string.dragon_support_duplicate
++    (e as? WatchApiException)?.code == "already_available" -> R.string.dragon_support_available
++    e is WatchApiException && e.status == 409 -> R.string.dragon_support_conflict
++    e is WatchApiException && e.status == 422 -> R.string.dragon_support_metadata
++    e is WatchApiException && e.status == 401 -> R.string.dragon_session_expired
++    e is WatchApiException && e.status == 403 -> R.string.dragon_watch_denied
++    e is WatchApiException && e.status == 404 -> R.string.dragon_watch_unavailable
++    e is WatchApiException && e.status == 429 -> R.string.dragon_watch_busy_server
++    else -> R.string.dragon_watch_error
++}
++
++private enum class SupportTab(val title: Int) {
++    BOARD(R.string.dragon_support_requests),
++    SEARCH(R.string.dragon_support_search),
++    ISSUES(R.string.dragon_support_issues),
++}
++
++@Composable
++private fun PluginHeading(text: String) {
++    Text(text, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
++}
++
++@Composable
++private fun PluginNote(text: String) {
++    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
++}
++
++@Composable
++private fun supportStatus(status: String): String = stringResource(when (status) {
++    "pending", "open" -> R.string.dragon_support_pending
++    "accepted" -> R.string.dragon_support_accepted
++    "refused", "rejected" -> R.string.dragon_support_refused
++    "available" -> R.string.dragon_support_available
++    "progress" -> R.string.dragon_support_progress
++    "waiting" -> R.string.dragon_support_waiting
++    "resolved" -> R.string.dragon_support_resolved
++    else -> R.string.dragon_support_unknown
++})
++
++/** All lookups and mutations use the captured authenticated session.
++ * The server remains the source of request categories, results, voting and statuses. */
++@Composable
++fun DragonMediaSupportPage(modifier: Modifier = Modifier, viewModel: DragonWatchViewModel = hiltViewModel()) {
++    val active by viewModel.active.collectAsState()
++    val availability by viewModel.availability.collectAsState()
++    val owner = remember(active) { WatchSession.from(active) } ?: return
++    val support = availability.forSession(owner).support
++    val scope = rememberCoroutineScope()
++    val first = remember(owner) { FocusRequester() }
++    var tab by remember(owner) { mutableStateOf(SupportTab.BOARD) }
++    var busy by remember(owner) { mutableStateOf(false) }
++    var error by remember(owner) { mutableStateOf<Int?>(null) }
++    var notice by remember(owner) { mutableStateOf<Int?>(null) }
++    var refresh by remember(owner) { mutableStateOf(0) }
++    var board by remember(owner) { mutableStateOf<List<SupportRequest>?>(null) }
++    var issues by remember(owner) { mutableStateOf<List<SupportIssue>?>(null) }
++    var onlyMine by remember(owner) { mutableStateOf(false) }
++    var categoryId by remember(owner) { mutableStateOf<String?>(null) }
++    val category = support?.categories?.firstOrNull { it.id == categoryId } ?: support?.categories?.firstOrNull()
++    var requestedKind by remember(owner) { mutableStateOf("movie") }
++    val kind = requestedKind.takeIf { category?.kinds?.contains(it) == true } ?: category?.kinds?.firstOrNull() ?: "movie"
++    var query by remember(owner) { mutableStateOf("") }
++    var hits by remember(owner) { mutableStateOf<List<SupportHit>?>(null) }
++    var selected by remember(owner) { mutableStateOf<SupportHit?>(null) }
++
++    fun <T> run(block: suspend DragonWatchApi.(WatchSession) -> T, done: (T) -> Unit) {
++        if (busy || viewModel.service.session() != owner) return
++        busy = true; error = null; notice = null
++        scope.launch {
++            try { done(viewModel.service.checked(owner, block)) }
++            catch (e: CancellationException) { throw e }
++            catch (e: Exception) { error = pluginFailure(e) }
++            finally { busy = false }
++        }
++    }
++
++    LaunchedEffect(owner, support != null, tab, refresh) {
++        if (support == null || tab == SupportTab.SEARCH) return@LaunchedEffect
++        busy = true; error = null
++        try {
++            when (tab) {
++                SupportTab.BOARD -> board = viewModel.service.checked(owner) { supportBoard(it) }
++                SupportTab.ISSUES -> issues = viewModel.service.checked(owner) { supportIssues(it) }
++                SupportTab.SEARCH -> Unit
++            }
++        } catch (e: CancellationException) { throw e }
++        catch (e: Exception) { error = pluginFailure(e) }
++        finally { busy = false }
++    }
++    LaunchedEffect(owner) { first.tryRequestFocus() }
++
++    LazyColumn(
++        modifier = modifier.fillMaxSize(),
++        contentPadding = PaddingValues(start = 16.dp, end = 20.dp, top = 36.dp, bottom = 28.dp),
++        verticalArrangement = Arrangement.spacedBy(12.dp),
++    ) {
++        item { PluginHeading(stringResource(R.string.dragon_support)) }
++        if (support == null) {
++            item { PluginNote(stringResource(R.string.dragon_watch_unavailable)) }
++            return@LazyColumn
++        }
++        item {
++            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                items(SupportTab.entries) { choice ->
++                    Button(
++                        modifier = if (choice == SupportTab.BOARD) Modifier.focusRequester(first) else Modifier,
++                        enabled = !busy, onClick = {
++                            tab = choice; selected = null; error = null; notice = null
++                        },
++                    ) { Text((if (tab == choice) "✓ " else "") + stringResource(choice.title)) }
++                }
++            }
++        }
++        if (busy) item { PluginNote(stringResource(R.string.dragon_watch_loading)) }
++        error?.let { label -> item { Text(stringResource(label), color = MaterialTheme.colorScheme.error) } }
++        notice?.let { label -> item { Text(stringResource(label), color = MaterialTheme.colorScheme.primary) } }
++        when (tab) {
++            SupportTab.BOARD -> {
++                item {
++                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                        Button(enabled = !busy, onClick = { onlyMine = !onlyMine }) {
++                            Text(stringResource(if (onlyMine) R.string.dragon_support_my_requests else R.string.dragon_support_all))
++                        }
++                        Button(enabled = !busy, onClick = { refresh++ }) { Text(stringResource(R.string.dragon_control_refresh)) }
++                    }
++                }
++                val rows = board.orEmpty().filter { !onlyMine || it.mine }
++                if (!busy && board != null && rows.isEmpty()) item { PluginNote(stringResource(R.string.dragon_watch_empty)) }
++                items(rows, key = { it.id }) { row ->
++                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
++                        Column(Modifier.weight(1f)) {
++                            Text(row.title + if (row.year > 0) " (${row.year})" else "", style = MaterialTheme.typography.titleMedium)
++                            PluginNote(listOfNotNull(row.category.takeIf { it.isNotBlank() }, row.trackLanguage, supportStatus(row.status),
++                                stringResource(R.string.dragon_support_votes, row.votes)).joinToString(" · "))
++                        }
++                        if (!row.mine && !row.archived) {
++                            Button(enabled = !busy, onClick = {
++                                run({ s -> supportVote(s, row, !row.voted) }) { reply ->
++                                    board = board?.map { if (it.id == row.id) it.copy(voted = reply.voted, votes = reply.votes) else it }
++                                }
++                            }) { Text(stringResource(if (row.voted) R.string.dragon_support_unvote else R.string.dragon_support_vote)) }
++                        }
++                    }
++                }
++            }
++            SupportTab.SEARCH -> {
++                if (category == null) {
++                    item { PluginNote(stringResource(R.string.dragon_support_no_category)) }
++                } else {
++                    item {
++                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                            items(support.categories, key = { it.id }) { cat ->
++                                Button(enabled = !busy, onClick = { categoryId = cat.id; hits = null; selected = null }) {
++                                    Text((if (cat.id == category.id) "✓ " else "") + cat.name)
++                                }
++                            }
++                        }
++                    }
++                    item {
++                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                            category.kinds.distinct().forEach { k ->
++                                Button(enabled = !busy, onClick = { requestedKind = k; hits = null; selected = null }) {
++                                    Text((if (k == kind) "✓ " else "") + stringResource(if (k == "movie") R.string.dragon_finder_movies else R.string.dragon_finder_series))
++                                }
++                            }
++                        }
++                    }
++                    item {
++                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
++                            EditTextBox(value = query, onValueChange = { query = it.take(150); hits = null; selected = null },
++                                modifier = Modifier.weight(1f), enabled = !busy,
++                                placeholder = { Text(stringResource(R.string.dragon_finder_title_search)) })
++                            Button(enabled = !busy && query.trim().length >= 2, onClick = {
++                                selected = null; hits = null
++                                run({ s -> supportSearch(s, category, kind, query) }) { hits = it }
++                            }) { Text(stringResource(R.string.search)) }
++                        }
++                    }
++                    if (hits?.isEmpty() == true) item { PluginNote(stringResource(R.string.dragon_watch_empty)) }
++                    items(hits.orEmpty(), key = { it.tmdbId ?: it.imdbId ?: it.title }) { hit ->
++                        Button(enabled = !busy, onClick = { selected = hit; error = null; notice = null }, modifier = Modifier.fillMaxWidth()) {
++                            Text(hit.title + if (hit.year > 0) " (${hit.year})" else "")
++                        }
++                    }
++                }
++            }
++            SupportTab.ISSUES -> {
++                item {
++                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                        Button(enabled = !busy, onClick = {
++                            viewModel.navigationManager.navigateTo(Destination.DragonMediaIssue())
++                        }) { Text(stringResource(R.string.dragon_support_global_report)) }
++                        Button(enabled = !busy, onClick = { refresh++ }) { Text(stringResource(R.string.dragon_control_refresh)) }
++                    }
++                }
++                if (!busy && issues?.isEmpty() == true) item { PluginNote(stringResource(R.string.dragon_watch_empty)) }
++                items(issues.orEmpty(), key = { it.id }) { row ->
++                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
++                        Text(row.title, style = MaterialTheme.typography.titleMedium)
++                        PluginNote(supportStatus(row.status))
++                        Text(row.explanation, maxLines = 4)
++                    }
++                }
++            }
++        }
++    }
++    // Explicit, focusable confirmation; default focus is Cancel, never the mutation.
++    val hit = selected
++    if (hit != null && category != null) {
++        val cancelFocus = remember(owner, hit) { FocusRequester() }
++        BasicDialog(onDismissRequest = { if (!busy) selected = null }) {
++            Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
++                Text(stringResource(R.string.dragon_support_confirm, hit.title), style = MaterialTheme.typography.titleLarge)
++                if (busy) PluginNote(stringResource(R.string.dragon_watch_loading))
++                error?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
++                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                    Button(modifier = Modifier.focusRequester(cancelFocus), enabled = !busy, onClick = { selected = null }) {
++                        Text(stringResource(R.string.cancel))
++                    }
++                    Button(enabled = !busy, onClick = {
++                        run({ session -> supportCreate(session, category, hit) }) {
++                            selected = null; notice = R.string.dragon_support_sent; board = null
++                        }
++                    }) { Text(stringResource(R.string.dragon_support_submit)) }
++                }
++            }
++            LaunchedEffect(Unit) { cancelFocus.tryRequestFocus() }
++        }
++    }
++
++}
++
++@Composable
++fun DragonMediaIssuePage(itemId: UUID?, modifier: Modifier = Modifier, viewModel: DragonWatchViewModel = hiltViewModel()) {
++    val active by viewModel.active.collectAsState()
++    val owner = remember(active) { WatchSession.from(active) } ?: return
++    val availability by viewModel.availability.collectAsState()
++    val scope = rememberCoroutineScope()
++    val focus = remember(owner) { FocusRequester() }
++    var title by remember(owner, itemId) { mutableStateOf("") }
++    var details by remember(owner, itemId) { mutableStateOf("") }
++    var busy by remember(owner, itemId) { mutableStateOf(false) }
++    var sent by remember(owner, itemId) { mutableStateOf(false) }
++    var error by remember(owner, itemId) { mutableStateOf<Int?>(null) }
++    val allowed = availability.forSession(owner).support != null
++    val labels = listOf(R.string.dragon_support_video, R.string.dragon_support_audio, R.string.dragon_support_subtitles, R.string.dragon_support_other)
++    val context = LocalContext.current
++    LaunchedEffect(owner, itemId) { focus.tryRequestFocus() }
++    LazyColumn(modifier = modifier.fillMaxSize(), contentPadding = PaddingValues(36.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
++        item { PluginHeading(stringResource(if (itemId == null) R.string.dragon_support_global_report else R.string.dragon_support_report)) }
++        if (!allowed) {
++            item { PluginNote(stringResource(R.string.dragon_watch_unavailable)) }
++        } else if (sent) {
++            item { Text(stringResource(R.string.dragon_support_report_sent)); Button(onClick = { viewModel.navigationManager.goBack() }) { Text(stringResource(R.string.dragon_support_close)) } }
++        } else {
++            item {
++                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                    items(labels) { label ->
++                        Button(enabled = !busy, onClick = { title = context.getString(label) }) { Text(stringResource(label)) }
++                    }
++                }
++            }
++            item {
++                EditTextBox(value = title, onValueChange = { title = it.take(150) }, enabled = !busy,
++                    modifier = Modifier.fillMaxWidth().focusRequester(focus), placeholder = { Text(stringResource(R.string.dragon_support_title)) })
++            }
++            item {
++                EditTextBox(value = details, onValueChange = { details = it.take(4000) }, enabled = !busy,
++                    modifier = Modifier.fillMaxWidth(), placeholder = { Text(stringResource(R.string.dragon_support_description)) })
++            }
++            error?.let { label -> item { Text(stringResource(label), color = MaterialTheme.colorScheme.error) } }
++            item {
++                Button(enabled = !busy && title.isNotBlank() && details.isNotBlank(), onClick = {
++                    if (viewModel.service.session() == owner) {
++                        busy = true; error = null
++                        scope.launch {
++                            try { viewModel.service.checked(owner) { supportIssue(it, title, details, itemId) }; sent = true }
++                            catch (e: CancellationException) { throw e }
++                            catch (e: Exception) { error = pluginFailure(e) }
++                            finally { busy = false }
++                        }
++                    }
++                }) { Text(stringResource(if (busy) R.string.dragon_watch_loading else R.string.dragon_support_submit)) }
++            }
++        }
++    }
++}
++
++@Composable
++fun DragonTrailersPage(itemId: UUID, modifier: Modifier = Modifier, viewModel: DragonWatchViewModel = hiltViewModel()) {
++    val active by viewModel.active.collectAsState()
++    val owner = remember(active) { WatchSession.from(active) } ?: return
++    val context = LocalContext.current
++    val focus = remember(owner, itemId) { FocusRequester() }
++    var values by remember(owner, itemId) { mutableStateOf<List<TrailerChoice>?>(null) }
++    var error by remember(owner, itemId) { mutableStateOf<Int?>(null) }
++    var retry by remember(owner, itemId) { mutableStateOf(0) }
++    LaunchedEffect(owner, itemId, retry) {
++        values = null; error = null
++        try { values = viewModel.service.checked(owner) { trailers(it, itemId) } }
++        catch (e: CancellationException) { throw e }
++        catch (e: Exception) { error = pluginFailure(e) }
++    }
++    LaunchedEffect(values) { if (!values.isNullOrEmpty()) focus.tryRequestFocus() }
++    LazyColumn(modifier = modifier.fillMaxSize(), contentPadding = PaddingValues(36.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
++        item { PluginHeading(stringResource(R.string.dragon_trailers)) }
++        val choices = values
++        if (choices == null && error == null) item { PluginNote(stringResource(R.string.dragon_watch_loading)) }
++        error?.let { label -> item { Text(stringResource(label), color = MaterialTheme.colorScheme.error); Button(onClick = { retry++ }) { Text(stringResource(R.string.dragon_retry)) } } }
++        if (choices?.isEmpty() == true) item { PluginNote(stringResource(R.string.dragon_watch_empty)) }
++        items(choices.orEmpty()) { trailer ->
++            val idx = choices.orEmpty().indexOf(trailer)
++            val label = when (trailer.provider) {
++                "youtube" -> "YouTube"
++                "dailymotion" -> "Dailymotion"
++                "vimeo" -> "Vimeo"
++                else -> stringResource(R.string.dragon_trailer_local)
++            }
++            Button(modifier = if (idx == 0) Modifier.focusRequester(focus) else Modifier, onClick = {
++                if (viewModel.service.session() == owner) {
++                    val local = trailer.localId
++                    if (local != null) {
++                        viewModel.navigationManager.navigateTo(Destination.Playback(watchGuid(local), 0L))
++                    } else trailer.url?.let { url ->
++                        // Only the canonical URL is sent outside the app; never a Jellyfin token.
++                        try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
++                        catch (_: Exception) { error = R.string.dragon_trailer_external_error }
++                    }
++                }
++            }) { Text("${idx + 1}. $label") }
++        }
++    }
++}
++
++@Composable
++fun DragonWrappedPage(modifier: Modifier = Modifier, viewModel: DragonWatchViewModel = hiltViewModel()) {
++    val active by viewModel.active.collectAsState()
++    val owner = remember(active) { WatchSession.from(active) } ?: return
++    var report by remember(owner) { mutableStateOf<WrappedReport?>(null) }
++    var busy by remember(owner) { mutableStateOf(true) }
++    var error by remember(owner) { mutableStateOf<Int?>(null) }
++    var retry by remember(owner) { mutableStateOf(0) }
++    val focus = remember(owner) { FocusRequester() }
++    LaunchedEffect(owner, retry) {
++        busy = true; error = null; report = null
++        try {
++            report = viewModel.service.checked(owner) { s ->
++                val status = wrappedStatus(s) ?: throw WatchApiException(404)
++                wrappedReport(s, status)
++            }
++        } catch (e: CancellationException) { throw e }
++        catch (e: Exception) { error = pluginFailure(e) }
++        finally { busy = false }
++    }
++    LaunchedEffect(busy) { if (!busy) focus.tryRequestFocus() }
++    LazyColumn(modifier = modifier.fillMaxSize(), contentPadding = PaddingValues(36.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
++        item { PluginHeading(stringResource(R.string.dragon_wrapped)) }
++        item {
++            Button(modifier = Modifier.focusRequester(focus), enabled = !busy, onClick = { retry++ }) { Text(stringResource(R.string.dragon_control_refresh)) }
++        }
++        if (busy) item { PluginNote(stringResource(R.string.dragon_watch_loading)) }
++        error?.let { label -> item { Text(stringResource(label), color = MaterialTheme.colorScheme.error) } }
++        report?.let { result ->
++            val r = result.report
++            val minutes = (r.seconds / 60).toLong()
++            item { PluginHeading(result.key); if (result.partial) PluginNote(stringResource(R.string.dragon_wrapped_partial)) }
++            item { PluginHeading(stringResource(R.string.dragon_wrapped_duration, minutes / 60, minutes % 60)) }
++            item {
++                Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
++                    listOf(R.string.dragon_finder_movies to r.movies, R.string.dragon_wrapped_episodes to r.episodes,
++                        R.string.dragon_wrapped_seasons to r.seasons, R.string.dragon_finder_series to r.series).forEach { (label, value) ->
++                        Column { PluginHeading(value.toString()); PluginNote(stringResource(label)) }
++                    }
++                }
++            }
++            item { PluginNote(stringResource(R.string.dragon_wrapped_days, r.activeDays)) }
++            for ((label, values) in listOf(R.string.dragon_wrapped_movies_top to r.moviesTop,
++                R.string.dragon_wrapped_series_top to r.seriesTop, R.string.dragon_wrapped_genres_top to r.genres)) {
++                if (values.isNotEmpty()) {
++                    item { PluginHeading(stringResource(label)) }
++                    items(values) { ranking -> Text(ranking.name) }
++                }
++            }
++        }
++    }
++}
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonProgressiveRows.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonProgressiveRows.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..df3ec75e05f81d90f03dc7545099d941b8e2a11b
@@ -1214,10 +1821,10 @@ index 0000000000000000000000000000000000000000..df3ec75e05f81d90f03dc7545099d941
 +    }
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchApi.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchApi.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..00cfbf0a872e1ec52a739e853baa7f312e1f2b95
+index 0000000000000000000000000000000000000000..6df954cf27a8b1e75f7e8d99179b758332da0478
 --- /dev/null
 +++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchApi.kt
-@@ -0,0 +1,317 @@
+@@ -0,0 +1,333 @@
 +package com.github.damontecres.wholphin.dragon
 +
 +import com.github.damontecres.wholphin.data.CurrentUser
@@ -1257,7 +1864,7 @@ index 0000000000000000000000000000000000000000..00cfbf0a872e1ec52a739e853baa7f31
 +    }
 +}
 +
-+internal class WatchApiException(val status: Int = 0) : IOException("Watch plugin request failed ($status)")
++internal class WatchApiException(val status: Int = 0, val code: String? = null) : IOException("Watch plugin request failed ($status)")
 +
 +internal fun watchGuid(value: String): UUID = try {
 +    parseBonfireId(value).takeIf { it != UUID(0, 0) } ?: throw WatchApiException()
@@ -1445,14 +2052,20 @@ index 0000000000000000000000000000000000000000..00cfbf0a872e1ec52a739e853baa7f31
 +        .readTimeout(35, TimeUnit.SECONDS).callTimeout(40, TimeUnit.SECONDS).build()
 +    private val fast = client.newBuilder().readTimeout(6, TimeUnit.SECONDS).callTimeout(7, TimeUnit.SECONDS).build()
 +
-+    private suspend fun call(session: WatchSession, path: List<String>, body: String? = null, slow: Boolean = false): String {
-+        val url = HssContract.serverBase(session.server).newBuilder().apply { path.forEach { addPathSegment(it) } }.build()
++    internal suspend fun call(
++        session: WatchSession, path: List<String>, body: String? = null, slow: Boolean = false,
++        query: Map<String, String> = emptyMap(), verb: String = "POST",
++    ): String {
++        val url = HssContract.serverBase(session.server).newBuilder().apply {
++            path.forEach { addPathSegment(it) }
++            query.forEach { (key, value) -> addQueryParameter(key, value) }
++        }.build()
 +        if (body != null && body.toByteArray(Charsets.UTF_8).size > 16_000) throw WatchApiException()
 +        val request = Request.Builder().url(url).header("Accept", "application/json")
 +            .header("Authorization", AuthorizationHeaderBuilder.buildHeader(
 +                clientName = clientInfo.name, clientVersion = clientInfo.version,
 +                deviceId = deviceInfo.id, deviceName = deviceInfo.name, accessToken = session.token))
-+            .apply { if (body != null) post(body.toRequestBody("application/json".toMediaType())) }
++            .apply { if (body != null) method(verb, body.toRequestBody("application/json".toMediaType())) }
 +            .build()
 +        return suspendCancellableCoroutine { continuation ->
 +            val call = (if (slow) client else fast).newCall(request)
@@ -1464,7 +2077,15 @@ index 0000000000000000000000000000000000000000..00cfbf0a872e1ec52a739e853baa7f31
 +                override fun onResponse(call: Call, response: Response) {
 +                    try {
 +                        val raw = response.use { r ->
-+                            if (!r.isSuccessful) throw WatchApiException(r.code)
++                            if (!r.isSuccessful) {
++                                // Only interpret bounded, known conflict codes, never surface raw server errors.
++                                val code = if (r.code == 409) runCatching {
++                                    val rawError = r.peekBody(8192L).string()
++                                    WatchContract.json.decodeFromString<PluginError>(rawError).code
++                                        ?.takeIf { it in setOf("duplicate", "already_available") }
++                                }.getOrNull() else null
++                                throw WatchApiException(r.code, code)
++                            }
 +                            val out = ByteArrayOutputStream()
 +                            r.body.byteStream().use { input ->
 +                                val buffer = ByteArray(8192)
@@ -1531,13 +2152,15 @@ index 0000000000000000000000000000000000000000..00cfbf0a872e1ec52a739e853baa7f31
 +        val ids = WatchContract.select(FinderSelect(true, participants, FinderFilters()), s).participants
 +        val body = WatchContract.json.encodeToString(FinderThemeInput.serializer(), FinderThemeInput(ids, query.trim()))
 +        val result: FinderThemeResult = WatchContract.decode(call(s, listOf("MovieNight", "themes"), body, slow = true))
-+        if (result.themes.size > 80 || result.themes.any { it.id <= 0 || it.count < 0 || it.name.isBlank() || it.name.length > 256 }) throw WatchApiException()
-+        return result.themes.distinctBy { it.id }
++        // Watch Finder 1.1.2 returns all themes for an empty query. Keep a bounded TV list,
++        // rather than rejecting a valid response containing more than 80 suggestions.
++        if (result.themes.size > 20_000 || result.themes.any { it.id <= 0 || it.count < 0 || it.name.isBlank() || it.name.length > 256 }) throw WatchApiException()
++        return result.themes.distinctBy { it.id }.take(80)
 +    }
 +}
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchPages.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchPages.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..ea77757ebc30fe3788157e0147258bcfb7ee2017
+index 0000000000000000000000000000000000000000..44a017d3334f8ce7990c6ce68d65d1988c14c49a
 --- /dev/null
 +++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchPages.kt
 @@ -0,0 +1,515 @@
@@ -1784,7 +2407,7 @@ index 0000000000000000000000000000000000000000..ea77757ebc30fe3788157e0147258bcf
 +                    refPerson?.let { person ->
 +                        item {
 +                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-+                                EditTextBox(value = query, onValueChange = { query = it.take(120) },
++                                EditTextBox(value = query, onValueChange = { query = it.take(120); refHits = null },
 +                                    modifier = Modifier.weight(1f), enabled = !busy,
 +                                    placeholder = { Text(stringResource(R.string.dragon_finder_title_search)) })
 +                                Button(enabled = !busy && query.trim().length >= 2, onClick = {
@@ -1812,7 +2435,7 @@ index 0000000000000000000000000000000000000000..ea77757ebc30fe3788157e0147258bcf
 +                if (mode == FinderMode.THEMES) {
 +                    item {
 +                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-+                            EditTextBox(value = themeQuery, onValueChange = { themeQuery = it.take(120) },
++                            EditTextBox(value = themeQuery, onValueChange = { themeQuery = it.take(120); themeHits = null },
 +                                modifier = Modifier.weight(1f), enabled = !busy,
 +                                placeholder = { Text(stringResource(R.string.dragon_finder_theme_search)) })
 +                            Button(enabled = !busy, onClick = {
@@ -2058,10 +2681,10 @@ index 0000000000000000000000000000000000000000..ea77757ebc30fe3788157e0147258bcf
 +}
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchService.kt b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchService.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..cd03d16a7915bef1591616c03ddd6367618f8e20
+index 0000000000000000000000000000000000000000..3c821d7141e64fea7e74b178b63075efb6912af2
 --- /dev/null
 +++ b/app/src/main/java/com/github/damontecres/wholphin/dragon/DragonWatchService.kt
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,169 @@
 +package com.github.damontecres.wholphin.dragon
 +
 +import com.github.damontecres.wholphin.data.ServerRepository
@@ -2095,6 +2718,8 @@ index 0000000000000000000000000000000000000000..cd03d16a7915bef1591616c03ddd6367
 +    val complete: Boolean = false,
 +    val control: WatchControlStatus? = null,
 +    val finder: FinderStatus? = null,
++    val support: SupportInfo? = null,
++    val wrapped: WrappedStatus? = null,
 +) {
 +    fun forSession(s: WatchSession?): WatchAvailability =
 +        if (s != null && s == owner) this else WatchAvailability(owner = s)
@@ -2141,7 +2766,7 @@ index 0000000000000000000000000000000000000000..cd03d16a7915bef1591616c03ddd6367
 +    internal fun session(): WatchSession? = WatchSession.from(repository.current.value)
 +
 +    init {
-+        // Exactly two optional requests per authenticated session, never on the profile
++        // Small independent optional requests per authenticated session, never on the profile
 +        // picker. They run independently of the library and home loading.
 +        scope.launch {
 +            repository.current.map { WatchSession.from(it) }.distinctUntilChanged().collectLatest { owner ->
@@ -2159,6 +2784,20 @@ index 0000000000000000000000000000000000000000..cd03d16a7915bef1591616c03ddd6367
 +                        val finder = optional { api.finderStatus(owner) }
 +                        _availability.update { old ->
 +                            if (old.owner == owner && session() == owner) old.copy(finder = finder)
++                            else old
++                        }
++                    }
++                    launch {
++                        val support = optional { api.supportInfo(owner) }
++                        _availability.update { old ->
++                            if (old.owner == owner && session() == owner) old.copy(support = support)
++                            else old
++                        }
++                    }
++                    launch {
++                        val wrapped = optional { api.wrappedStatus(owner) }
++                        _availability.update { old ->
++                            if (old.owner == owner && session() == owner) old.copy(wrapped = wrapped)
 +                            else old
 +                        }
 +                    }
@@ -3507,19 +4146,22 @@ index c128285ddab78c68173d6fe1923304618d4104db..5e309c0485270c3cd9060c6cc9a1dc9f
 +    }
 +}
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/components/ContextMenu.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/components/ContextMenu.kt
-index f87010d929c43181eec2a24d956f5b97e17fb4fe..4f6b99a6522984e53efa8fcb7306b8b987f51482 100644
+index f87010d929c43181eec2a24d956f5b97e17fb4fe..b6df4a702ec98f8d7bb4a42acbd9e5d3fdad30d8 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/components/ContextMenu.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/ui/components/ContextMenu.kt
-@@ -9,6 +9,8 @@ import androidx.compose.material.icons.filled.Delete
+@@ -9,6 +9,11 @@ import androidx.compose.material.icons.filled.Delete
  import androidx.compose.material.icons.filled.Info
  import androidx.compose.material.icons.filled.PlayArrow
  import androidx.compose.material.icons.filled.Refresh
 +import androidx.compose.runtime.collectAsState
++import androidx.compose.runtime.LaunchedEffect
++import com.github.damontecres.wholphin.dragon.trailers
++import kotlinx.coroutines.CancellationException
 +import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
  import androidx.compose.runtime.Composable
  import androidx.compose.runtime.getValue
  import androidx.compose.runtime.mutableStateOf
-@@ -18,6 +20,10 @@ import androidx.compose.ui.graphics.Color
+@@ -18,6 +23,10 @@ import androidx.compose.ui.graphics.Color
  import androidx.compose.ui.platform.LocalResources
  import androidx.compose.ui.res.stringResource
  import androidx.compose.ui.unit.dp
@@ -3530,7 +4172,7 @@ index f87010d929c43181eec2a24d956f5b97e17fb4fe..4f6b99a6522984e53efa8fcb7306b8b9
  import com.github.damontecres.wholphin.R
  import com.github.damontecres.wholphin.data.ChosenStreams
  import com.github.damontecres.wholphin.data.model.AudioItem
-@@ -195,13 +201,20 @@ fun ContextMenu(
+@@ -195,13 +204,31 @@ fun ContextMenu(
  ) {
      val item = contextMenu.item
      val chosenStreams = contextMenu.chosenStreams
@@ -3541,6 +4183,17 @@ index f87010d929c43181eec2a24d956f5b97e17fb4fe..4f6b99a6522984e53efa8fcb7306b8b9
 +    val capabilities = availability.forSession(owner)
 +    val watchControl = capabilities.control?.takeIf { item.type.supportsDragonWatchControl() }
 +    val watchDetectionPending = owner != null && !capabilities.complete && item.type.supportsDragonWatchControl()
++    val supportIssue = capabilities.support != null && item.type.supportsDragonWatchControl()
++    var hasTrailer by remember(owner, item.id) { mutableStateOf(false) }
++    LaunchedEffect(owner, item.id) {
++        hasTrailer = false
++        if (owner != null && item.type in setOf(BaseItemKind.MOVIE, BaseItemKind.SERIES, BaseItemKind.EPISODE)) {
++            try {
++                hasTrailer = watchViewModel.service.checked(owner) { trailers(it, item.id) }.isNotEmpty()
++            } catch (e: CancellationException) { throw e }
++            catch (_: Exception) { /* Optional, never block the normal menu. */ }
++        }
++    }
      val resources = LocalResources.current
      var chooseVersion by remember { mutableStateOf<DialogParams?>(null) }
      var showDeleteDialog by remember { mutableStateOf(false) }
@@ -3548,33 +4201,47 @@ index f87010d929c43181eec2a24d956f5b97e17fb4fe..4f6b99a6522984e53efa8fcb7306b8b9
  
      val dialogItems =
 -        remember(resources, item, chosenStreams) {
-+        remember(resources, item, chosenStreams, watchControl, watchDetectionPending, contextMenu.canRemoveContinueWatching, contextMenu.canRemoveNextUp) {
++        remember(resources, item, chosenStreams, watchControl, watchDetectionPending, supportIssue, hasTrailer, contextMenu.canRemoveContinueWatching, contextMenu.canRemoveNextUp) {
              buildContextMenuItems(
                  resources = resources,
                  item = item,
-@@ -216,6 +229,8 @@ fun ContextMenu(
+@@ -216,6 +243,10 @@ fun ContextMenu(
                              it?.subtitleStc?.isNotEmpty() == true
                      },
                  contextMenu = contextMenu,
 +                watchControl = watchControl,
 +                watchDetectionPending = watchDetectionPending,
++                supportIssue = supportIssue,
++                hasTrailer = hasTrailer,
                  actions = actions,
                  onChooseVersion = {
                      chooseVersion =
-@@ -337,6 +352,8 @@ private fun buildContextMenuItems(
+@@ -337,6 +368,10 @@ private fun buildContextMenuItems(
      watched: Boolean,
      favorite: Boolean,
      canClearChosenStreams: Boolean,
 +    watchControl: WatchControlStatus?,
 +    watchDetectionPending: Boolean,
++    supportIssue: Boolean,
++    hasTrailer: Boolean,
      actions: ContextMenuActions,
      onChooseVersion: () -> Unit,
      onChooseTracks: (MediaStreamType) -> Unit,
-@@ -517,7 +534,22 @@ private fun buildContextMenuItems(
+@@ -517,7 +552,32 @@ private fun buildContextMenuItems(
                  },
              )
          }
 -        if (contextMenu.canRemoveContinueWatching && !watched && item.playbackPosition > Duration.ZERO) {
++        if (supportIssue) {
++            add(DialogItem(text = R.string.dragon_support_report, iconStringRes = R.string.fa_list_ul, dismissOnClick = true) {
++                actions.navigateTo(Destination.DragonMediaIssue(item.id))
++            })
++        }
++        if (hasTrailer) {
++            add(DialogItem(text = R.string.dragon_trailers, iconStringRes = R.string.fa_file_video, dismissOnClick = true) {
++                actions.navigateTo(Destination.DragonTrailers(item.id))
++            })
++        }
 +        if (watchControl != null) {
 +            add(
 +                DialogItem(
@@ -3594,7 +4261,7 @@ index f87010d929c43181eec2a24d956f5b97e17fb4fe..4f6b99a6522984e53efa8fcb7306b8b9
              add(
                  DialogItem(
                      text = R.string.remove_continue_watching,
-@@ -528,7 +560,7 @@ private fun buildContextMenuItems(
+@@ -528,7 +588,7 @@ private fun buildContextMenuItems(
                  },
              )
          }
@@ -4396,10 +5063,10 @@ index 0cf426226beef5aae9d93b5f50d7055cb6010dba..7fe6ce6538e79c2ac8d199c685cedbc6
              backStack = navigationManager.backStack,
              onBack = { navigationManager.goBack() },
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/nav/Destination.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/nav/Destination.kt
-index 110cb6379991f3a5e133e000e06d162d8e941732..e322c30fcd07d4fea4d6ff2f86fdc682f826b9c7 100644
+index 110cb6379991f3a5e133e000e06d162d8e941732..eb6b9b372f13e20a4d39d2dbab32e3d66c11b075 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/nav/Destination.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/ui/nav/Destination.kt
-@@ -166,6 +166,19 @@ sealed class Destination(
+@@ -166,6 +166,31 @@ sealed class Destination(
      @Serializable
      data object NowPlaying : Destination(true)
  
@@ -4408,6 +5075,18 @@ index 110cb6379991f3a5e133e000e06d162d8e941732..e322c30fcd07d4fea4d6ff2f86fdc682
 +
 +    @Serializable
 +    data object DragonWatchControl : Destination(false)
++
++    @Serializable
++    data object DragonMediaSupport : Destination(false)
++
++    @Serializable
++    data class DragonMediaIssue(val itemId: UUID? = null) : Destination(true)
++
++    @Serializable
++    data object DragonWrapped : Destination(false)
++
++    @Serializable
++    data class DragonTrailers(val itemId: UUID) : Destination(true)
 +
 +    @Serializable
 +    data class DragonWatchItem(
@@ -4420,18 +5099,22 @@ index 110cb6379991f3a5e133e000e06d162d8e941732..e322c30fcd07d4fea4d6ff2f86fdc682
      data object UpdateApp : Destination(true)
  
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/nav/DestinationContent.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/nav/DestinationContent.kt
-index 63789d6ce8a94447eff49b6c52522cf47e529dae..bd2d2c94f7e8e9cae21c149ed2efa9fa52e9a878 100644
+index 63789d6ce8a94447eff49b6c52522cf47e529dae..de079a9da4e93ecb78e31e10824a3cef23595f4d 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/nav/DestinationContent.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/ui/nav/DestinationContent.kt
-@@ -1,5 +1,7 @@
+@@ -1,5 +1,11 @@
  package com.github.damontecres.wholphin.ui.nav
  
++import com.github.damontecres.wholphin.dragon.DragonMediaSupportPage
++import com.github.damontecres.wholphin.dragon.DragonMediaIssuePage
++import com.github.damontecres.wholphin.dragon.DragonWrappedPage
++import com.github.damontecres.wholphin.dragon.DragonTrailersPage
 +import com.github.damontecres.wholphin.dragon.DragonWatchFinderPage
 +import com.github.damontecres.wholphin.dragon.DragonWatchControlPage
  import androidx.compose.runtime.Composable
  import androidx.compose.runtime.LaunchedEffect
  import androidx.compose.ui.Modifier
-@@ -76,6 +78,25 @@ fun DestinationContent(
+@@ -76,6 +82,37 @@ fun DestinationContent(
              )
          }
  
@@ -4444,6 +5127,18 @@ index 63789d6ce8a94447eff49b6c52522cf47e529dae..bd2d2c94f7e8e9cae21c149ed2efa9fa
 +            LaunchedEffect(Unit) { onClearBackdrop.invoke() }
 +            DragonWatchControlPage(modifier = modifier)
 +        }
++
++        Destination.DragonMediaSupport -> {
++            LaunchedEffect(Unit) { onClearBackdrop.invoke() }
++            DragonMediaSupportPage(modifier = modifier)
++        }
++
++        is Destination.DragonMediaIssue -> DragonMediaIssuePage(destination.itemId, modifier)
++        Destination.DragonWrapped -> {
++            LaunchedEffect(Unit) { onClearBackdrop.invoke() }
++            DragonWrappedPage(modifier = modifier)
++        }
++        is Destination.DragonTrailers -> DragonTrailersPage(destination.itemId, modifier)
 +
 +        is Destination.DragonWatchItem -> {
 +            DragonWatchControlPage(
@@ -4458,7 +5153,7 @@ index 63789d6ce8a94447eff49b6c52522cf47e529dae..bd2d2c94f7e8e9cae21c149ed2efa9fa
              HomeSettingsPage(preferences, modifier)
          }
 diff --git a/app/src/main/java/com/github/damontecres/wholphin/ui/nav/NavDrawer.kt b/app/src/main/java/com/github/damontecres/wholphin/ui/nav/NavDrawer.kt
-index 100b6cafb1cc252ceca65dbd4604b78a47aca377..6f0c0006f7b2e40ce1b92c81c46b8382ee29e2db 100644
+index 100b6cafb1cc252ceca65dbd4604b78a47aca377..16544d1d68395155e9fad1b8445373964b54a39e 100644
 --- a/app/src/main/java/com/github/damontecres/wholphin/ui/nav/NavDrawer.kt
 +++ b/app/src/main/java/com/github/damontecres/wholphin/ui/nav/NavDrawer.kt
 @@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateIntOffsetAsState
@@ -4572,7 +5267,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..6f0c0006f7b2e40ce1b92c81c46b8382
              }
          }
  
-@@ -264,9 +232,40 @@ data class ServerNavDrawerItem(
+@@ -264,9 +232,44 @@ data class ServerNavDrawerItem(
      }
  }
  
@@ -4584,6 +5279,8 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..6f0c0006f7b2e40ce1b92c81c46b8382
 +internal const val NOW_PLAYING_INDEX = -3
 +internal const val WATCH_FINDER_INDEX = -4
 +internal const val WATCH_CONTROL_INDEX = -5
++internal const val MEDIA_SUPPORT_INDEX = -6
++internal const val WRAPPED_INDEX = -7
 +
 +/** Recalculate active navigation when a user's server libraries are reordered or disappear. */
 +internal fun selectedDrawerIndex(backStack: List<Destination>, drawerItems: NavDrawerItemState): Int {
@@ -4602,6 +5299,8 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..6f0c0006f7b2e40ce1b92c81c46b8382
 +            Destination.NowPlaying -> return NOW_PLAYING_INDEX
 +            Destination.DragonWatchFinder -> return WATCH_FINDER_INDEX
 +            Destination.DragonWatchControl -> return WATCH_CONTROL_INDEX
++            Destination.DragonMediaSupport -> return MEDIA_SUPPORT_INDEX
++            Destination.DragonWrapped -> return WRAPPED_INDEX
 +            else -> {
 +                val index = destinations.indexOf(destination)
 +                if (index >= 0) return index
@@ -4616,7 +5315,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..6f0c0006f7b2e40ce1b92c81c46b8382
  
  /**
   * Display the left side navigation drawer with [DestinationContent] on the right
-@@ -287,24 +286,31 @@ fun NavDrawer(
+@@ -287,24 +290,31 @@ fun NavDrawer(
              key = "${server.id}_${user.id}", // Keyed to the server & user to ensure its reset when switching either
          ),
  ) {
@@ -4635,8 +5334,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..6f0c0006f7b2e40ce1b92c81c46b8382
          drawerState.setValue(DrawerValue.Open)
 -        focusRequester.requestFocus()
 +        homeFocusRequester.tryRequestFocus()
-     }
--    val serviceState by viewModel.serviceState.collectAsState()
++    }
 +    val rawServiceState by viewModel.serviceState.collectAsState()
 +    val serviceState = rawServiceState.forUser(server.id, user.id)
 +    val watchViewModel: DragonWatchViewModel = hiltViewModel()
@@ -4644,7 +5342,8 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..6f0c0006f7b2e40ce1b92c81c46b8382
 +    val watchAvailability by watchViewModel.availability.collectAsState()
 +    val watchOwner = WatchSession.from(watchActive)?.takeIf {
 +        it.serverId == server.id && it.userId == user.id && it.token == user.accessToken
-+    }
+     }
+-    val serviceState by viewModel.serviceState.collectAsState()
 +    val watch = watchAvailability.forSession(watchOwner)
      val state by viewModel.state.collectAsState()
      val moreExpanded = state.moreExpanded
@@ -4657,7 +5356,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..6f0c0006f7b2e40ce1b92c81c46b8382
      BackHandler(enabled = moreExpanded && drawerState.currentValue == DrawerValue.Open) {
          viewModel.setShowMore(false)
      }
-@@ -333,17 +339,17 @@ fun NavDrawer(
+@@ -333,17 +343,17 @@ fun NavDrawer(
          drawerContent = { drawerValue ->
              val isOpen = drawerValue.isOpen
              val spacedBy = 4.dp
@@ -4680,7 +5379,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..6f0c0006f7b2e40ce1b92c81c46b8382
                      ProfileIcon(
                          user = user,
                          imageUrl = userImageUrl,
-@@ -351,190 +357,160 @@ fun NavDrawer(
+@@ -351,190 +361,188 @@ fun NavDrawer(
                          drawerOpen = isOpen,
                          interactionSource = interactionSource,
                          onClick = {
@@ -4907,13 +5606,41 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..6f0c0006f7b2e40ce1b92c81c46b8382
 +                                    icon = Icons.Default.PlayArrow,
 +                                    selected = selectedIndex == WATCH_FINDER_INDEX,
 +                                    drawerOpen = isOpen,
++                                    onClick = {
++                                        viewModel.setIndex(WATCH_FINDER_INDEX)
++                                        viewModel.navigationManager.navigateToFromDrawer(Destination.DragonWatchFinder)
++                                    },
++                                )
++                            }
++                        }
++                        if (watch.control != null) {
++                            item(key = "dragon-watch-control") {
++                                IconNavItem(
++                                    text = stringResource(R.string.dragon_control_hidden),
++                                    icon = Icons.Default.Info,
++                                    selected = selectedIndex == WATCH_CONTROL_INDEX,
++                                    drawerOpen = isOpen,
++                                    onClick = {
++                                        viewModel.setIndex(WATCH_CONTROL_INDEX)
++                                        viewModel.navigationManager.navigateToFromDrawer(Destination.DragonWatchControl)
++                                    },
++                                )
++                            }
++                        }
++                        if (watch.support != null) {
++                            item(key = "dragon-media-support") {
++                                IconNavItem(
++                                    text = stringResource(R.string.dragon_support),
++                                    icon = Icons.Default.Info,
++                                    selected = selectedIndex == MEDIA_SUPPORT_INDEX,
++                                    drawerOpen = isOpen,
                                      onClick = {
 -                                        viewModel.onClickDrawerItem(
 -                                            adjustedIndex,
 -                                            it,
 -                                        )
-+                                        viewModel.setIndex(WATCH_FINDER_INDEX)
-+                                        viewModel.navigationManager.navigateToFromDrawer(Destination.DragonWatchFinder)
++                                        viewModel.setIndex(MEDIA_SUPPORT_INDEX)
++                                        viewModel.navigationManager.navigateToFromDrawer(Destination.DragonMediaSupport)
                                      },
 -                                    containerColor =
 -                                        if (isOpen) {
@@ -4933,16 +5660,16 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..6f0c0006f7b2e40ce1b92c81c46b8382
                          }
 -                        item {
 -                            val interactionSource = remember { MutableInteractionSource() }
-+                        if (watch.control != null) {
-+                            item(key = "dragon-watch-control") {
++                        if (watch.wrapped != null) {
++                            item(key = "dragon-wrapped") {
 +                                IconNavItem(
-+                                    text = stringResource(R.string.dragon_control_hidden),
++                                    text = stringResource(R.string.dragon_wrapped),
 +                                    icon = Icons.Default.Info,
-+                                    selected = selectedIndex == WATCH_CONTROL_INDEX,
++                                    selected = selectedIndex == WRAPPED_INDEX,
 +                                    drawerOpen = isOpen,
 +                                    onClick = {
-+                                        viewModel.setIndex(WATCH_CONTROL_INDEX)
-+                                        viewModel.navigationManager.navigateToFromDrawer(Destination.DragonWatchControl)
++                                        viewModel.setIndex(WRAPPED_INDEX)
++                                        viewModel.navigationManager.navigateToFromDrawer(Destination.DragonWrapped)
 +                                    },
 +                                )
 +                            }
@@ -4966,7 +5693,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..6f0c0006f7b2e40ce1b92c81c46b8382
                              )
                          }
                      }
-@@ -579,6 +555,7 @@ fun NavigationDrawerScope.ProfileIcon(
+@@ -579,6 +587,7 @@ fun NavigationDrawerScope.ProfileIcon(
          modifier = modifier,
          selected = false,
          onClick = onClick,
@@ -4974,7 +5701,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..6f0c0006f7b2e40ce1b92c81c46b8382
          leadingContent = {
              UserIconCardImage(
                  id = user.id,
-@@ -590,7 +567,8 @@ fun NavigationDrawerScope.ProfileIcon(
+@@ -590,7 +599,8 @@ fun NavigationDrawerScope.ProfileIcon(
          },
          supportingContent = {
              Text(
@@ -4984,7 +5711,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..6f0c0006f7b2e40ce1b92c81c46b8382
                  maxLines = 1,
              )
          },
-@@ -598,7 +576,7 @@ fun NavigationDrawerScope.ProfileIcon(
+@@ -598,7 +608,7 @@ fun NavigationDrawerScope.ProfileIcon(
      ) {
          Text(
              modifier = Modifier.enableMarquee(focused),
@@ -4993,7 +5720,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..6f0c0006f7b2e40ce1b92c81c46b8382
              maxLines = 1,
          )
      }
-@@ -618,8 +596,9 @@ fun NavigationDrawerScope.IconNavItem(
+@@ -618,8 +628,9 @@ fun NavigationDrawerScope.IconNavItem(
      val focused by interactionSource.collectIsFocusedAsState()
      NavigationDrawerItem(
          modifier = modifier,
@@ -5004,7 +5731,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..6f0c0006f7b2e40ce1b92c81c46b8382
          leadingContent = {
              val color = navItemColor(selected, focused, drawerOpen)
              Icon(
-@@ -693,12 +672,9 @@ fun NavigationDrawerScope.NavItem(
+@@ -693,12 +704,9 @@ fun NavigationDrawerScope.NavItem(
      val focused by interactionSource.collectIsFocusedAsState()
      NavigationDrawerItem(
          modifier = modifier,
@@ -5019,7 +5746,7 @@ index 100b6cafb1cc252ceca65dbd4604b78a47aca377..6f0c0006f7b2e40ce1b92c81c46b8382
          leadingContent = {
              val color = navItemColor(selected, focused, drawerOpen)
              Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-@@ -742,61 +718,29 @@ fun NavigationDrawerScope.NavItem(
+@@ -742,61 +750,29 @@ fun NavigationDrawerScope.NavItem(
      }
  }
  
@@ -6569,10 +7296,10 @@ index d3248935a4e51e4ed74a20ba727f31658a5ef7ca..4e291b0b95845bf8fb364d6342a1e041
      }
 diff --git a/app/src/main/res/values-fr/dragon_strings.xml b/app/src/main/res/values-fr/dragon_strings.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..68563365e24682a523ad2becd76cd644cdab7d78
+index 0000000000000000000000000000000000000000..5644fe997796f52041beef6c476c9c6fcd43783d
 --- /dev/null
 +++ b/app/src/main/res/values-fr/dragon_strings.xml
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,152 @@
 +<resources>
 +    <string name="dragon_who_watches">Qui regarde ?</string>
 +    <string name="dragon_other_account">Changer de compte</string>
@@ -6678,6 +7405,52 @@ index 0000000000000000000000000000000000000000..68563365e24682a523ad2becd76cd644
 +    <string name="dragon_menu_empty">Aucune bibliothèque ni entrée facultative disponible.</string>
 +    <string name="dragon_menu_move_up">Déplacer vers le haut</string>
 +    <string name="dragon_menu_move_down">Déplacer vers le bas</string>
++    <string name="dragon_support">Media Support</string>
++    <string name="dragon_support_requests">Demandes</string>
++    <string name="dragon_support_search">Demander un contenu</string>
++    <string name="dragon_support_issues">Mes signalements</string>
++    <string name="dragon_support_pending">En attente</string>
++    <string name="dragon_support_accepted">Acceptée</string>
++    <string name="dragon_support_refused">Refusée</string>
++    <string name="dragon_support_available">Disponible sur le serveur</string>
++    <string name="dragon_support_progress">En cours</string>
++    <string name="dragon_support_waiting">En attente de réponse</string>
++    <string name="dragon_support_resolved">Résolu</string>
++    <string name="dragon_support_unknown">État inconnu</string>
++    <string name="dragon_support_my_requests">Mes demandes</string>
++    <string name="dragon_support_all">Toutes les demandes</string>
++    <string name="dragon_support_votes">%1$d votes</string>
++    <string name="dragon_support_vote">Voter</string>
++    <string name="dragon_support_unvote">Retirer mon vote</string>
++    <string name="dragon_support_no_category">Aucune catégorie de demande de film ou de série activée.</string>
++    <string name="dragon_support_confirm">Demander « %1$s » ?</string>
++    <string name="dragon_support_submit">Envoyer</string>
++    <string name="dragon_support_sent">Demande envoyée. Elle est en attente de validation.</string>
++    <string name="dragon_support_duplicate">Ce contenu a déjà été demandé.</string>
++    <string name="dragon_support_conflict">Cette action est indisponible. Actualisez la liste.</string>
++    <string name="dragon_support_metadata">Le serveur n’a pas pu identifier ce contenu.</string>
++    <string name="dragon_support_report">Signaler un problème de contenu</string>
++    <string name="dragon_support_global_report">Signaler un problème général</string>
++    <string name="dragon_support_video">Vidéo</string>
++    <string name="dragon_support_audio">Audio</string>
++    <string name="dragon_support_subtitles">Sous-titres</string>
++    <string name="dragon_support_other">Autre</string>
++    <string name="dragon_support_title">Titre du signalement</string>
++    <string name="dragon_support_description">Décrivez le problème</string>
++    <string name="dragon_support_report_sent">Signalement envoyé.</string>
++    <string name="dragon_support_close">Fermer</string>
++    <string name="dragon_trailers">Bandes-annonces</string>
++    <string name="dragon_trailer_local">Bande-annonce locale</string>
++    <string name="dragon_trailer_external_error">Aucune application externe compatible disponible.</string>
++    <string name="dragon_wrapped">Mon bilan de visionnage</string>
++    <string name="dragon_wrapped_partial">Bilan partiel</string>
++    <string name="dragon_wrapped_duration">%1$d h %2$d min de visionnage</string>
++    <string name="dragon_wrapped_episodes">Épisodes</string>
++    <string name="dragon_wrapped_seasons">Saisons</string>
++    <string name="dragon_wrapped_days">%1$d jours actifs</string>
++    <string name="dragon_wrapped_movies_top">Films préférés</string>
++    <string name="dragon_wrapped_series_top">Séries préférées</string>
++    <string name="dragon_wrapped_genres_top">Genres préférés</string>
 +</resources>
 diff --git a/app/src/main/res/values-fr/strings.xml b/app/src/main/res/values-fr/strings.xml
 index d3e770842454614abf98253d717cd0a0ac94f10d..d145c2348857c1998a6ede7a0b26fbef2a4c9008 100644
@@ -6718,10 +7491,10 @@ index d3e770842454614abf98253d717cd0a0ac94f10d..d145c2348857c1998a6ede7a0b26fbef
      <string name="discover_movies">Parcourir les films</string>
 diff --git a/app/src/main/res/values/dragon_strings.xml b/app/src/main/res/values/dragon_strings.xml
 new file mode 100644
-index 0000000000000000000000000000000000000000..1fd52105453c5c167897ea3ce8fa891f77a0e3ed
+index 0000000000000000000000000000000000000000..3b60ddcc164afc415e06c8c573faf4ad61067588
 --- /dev/null
 +++ b/app/src/main/res/values/dragon_strings.xml
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,152 @@
 +<resources>
 +    <string name="dragon_who_watches">Who is watching?</string>
 +    <string name="dragon_other_account">Use another account</string>
@@ -6827,6 +7600,52 @@ index 0000000000000000000000000000000000000000..1fd52105453c5c167897ea3ce8fa891f
 +    <string name="dragon_menu_empty">No libraries or optional entries available.</string>
 +    <string name="dragon_menu_move_up">Move up</string>
 +    <string name="dragon_menu_move_down">Move down</string>
++    <string name="dragon_support">Media Support</string>
++    <string name="dragon_support_requests">Requests</string>
++    <string name="dragon_support_search">Request content</string>
++    <string name="dragon_support_issues">My reports</string>
++    <string name="dragon_support_pending">Pending</string>
++    <string name="dragon_support_accepted">Accepted</string>
++    <string name="dragon_support_refused">Refused</string>
++    <string name="dragon_support_available">Available on the server</string>
++    <string name="dragon_support_progress">In progress</string>
++    <string name="dragon_support_waiting">Awaiting response</string>
++    <string name="dragon_support_resolved">Resolved</string>
++    <string name="dragon_support_unknown">Unknown status</string>
++    <string name="dragon_support_my_requests">My requests</string>
++    <string name="dragon_support_all">All requests</string>
++    <string name="dragon_support_votes">%1$d votes</string>
++    <string name="dragon_support_vote">Vote</string>
++    <string name="dragon_support_unvote">Remove vote</string>
++    <string name="dragon_support_no_category">No movie or series request category is enabled.</string>
++    <string name="dragon_support_confirm">Request “%1$s”?</string>
++    <string name="dragon_support_submit">Send</string>
++    <string name="dragon_support_sent">Request sent. It is awaiting approval.</string>
++    <string name="dragon_support_duplicate">This content has already been requested.</string>
++    <string name="dragon_support_conflict">This action is no longer available. Refresh the list.</string>
++    <string name="dragon_support_metadata">The server could not identify this content.</string>
++    <string name="dragon_support_report">Report a media issue</string>
++    <string name="dragon_support_global_report">Report a general issue</string>
++    <string name="dragon_support_video">Video</string>
++    <string name="dragon_support_audio">Audio</string>
++    <string name="dragon_support_subtitles">Subtitles</string>
++    <string name="dragon_support_other">Other</string>
++    <string name="dragon_support_title">Report title</string>
++    <string name="dragon_support_description">Describe the problem</string>
++    <string name="dragon_support_report_sent">Report submitted.</string>
++    <string name="dragon_support_close">Close</string>
++    <string name="dragon_trailers">Trailers</string>
++    <string name="dragon_trailer_local">Local trailer</string>
++    <string name="dragon_trailer_external_error">No compatible external app is available.</string>
++    <string name="dragon_wrapped">My viewing recap</string>
++    <string name="dragon_wrapped_partial">Partial report</string>
++    <string name="dragon_wrapped_duration">%1$d h %2$d min watched</string>
++    <string name="dragon_wrapped_episodes">Episodes</string>
++    <string name="dragon_wrapped_seasons">Seasons</string>
++    <string name="dragon_wrapped_days">%1$d active days</string>
++    <string name="dragon_wrapped_movies_top">Top movies</string>
++    <string name="dragon_wrapped_series_top">Top series</string>
++    <string name="dragon_wrapped_genres_top">Top genres</string>
 +</resources>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
 index cf49b425259b76cb9ab260c2bcf2f780ca006d4f..700163568932261484180b42554025cf4f99b139 100644
@@ -7985,10 +8804,10 @@ index 0000000000000000000000000000000000000000..f806d358796c5e179e9faf8d65b54da0
 +}
 diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonWatchHttpTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonWatchHttpTest.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..ec0cac9d8172108c2a4aa4b060e115a720ad401b
+index 0000000000000000000000000000000000000000..40cddcb0b5f5d01d6ea9ca42891309358281e152
 --- /dev/null
 +++ b/app/src/test/java/com/github/damontecres/wholphin/dragon/DragonWatchHttpTest.kt
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,254 @@
 +package com.github.damontecres.wholphin.dragon
 +
 +import com.sun.net.httpserver.HttpServer
@@ -8117,6 +8936,131 @@ index 0000000000000000000000000000000000000000..ec0cac9d8172108c2a4aa4b060e115a7
 +            assertEquals(1, calls.size)
 +        }
 +    }
++    @Test fun mediaSupportSearchRequestAndVoteUseRealUserContract() {
++        withServer({ call -> when (call.path) {
++            "/jellyfin/MediaSupport/integration/v1" -> Reply(text = """{"version":1,"requests":"/MediaSupport/integration/v1/requests","categories":[{"id":"film","name":"Film","kinds":["movie"]}]}""")
++            "/jellyfin/ContentRequests/search" -> Reply(text = """[{"title":"Test","year":2026,"tmdbId":"123","tmdbKind":"movie","imdbId":"tt1234567","source":"tmdb"},{"title":"Wrong kind","tmdbKind":"tv","tmdbId":"124"}]""")
++            "/jellyfin/MediaSupport/integration/v1/requests" -> Reply(201, """{"id":"$film","status":"pending","created":true}""")
++            "/jellyfin/ContentRequests/board" -> Reply(text = """{"requests":[{"id":"$series","title":"Other request","category":"Film","status":"pending","mine":false,"votes":1,"voted":false}],"adminRequests":[{"owner":"secret"}]}""")
++            "/jellyfin/ContentRequests/requests/$series/vote" -> Reply(text = """{"votes":2,"voted":true}""")
++            else -> Reply(404)
++        } }) { api, owner, calls ->
++            val category = api.supportInfo(owner).categories.single()
++            val hit = api.supportSearch(owner, category, "movie", " A & B / C ").single()
++            assertEquals("123", hit.tmdbId)
++            assertEquals(film, watchGuid(api.supportCreate(owner, category, hit).id))
++            val row = api.supportBoard(owner).single()
++            assertEquals(2, api.supportVote(owner, row, true).votes)
++            assertEquals(listOf("GET","GET","POST","GET","PUT"), calls.map { it.method })
++            val decoded = java.net.URLDecoder.decode(calls[1].query, "UTF-8")
++            assertTrue(decoded.contains("q=A & B / C"))
++            val body = WatchContract.json.parseToJsonElement(calls[2].body).jsonObject
++            assertEquals(setOf("kind","title","year","tmdbId","imdbId","categoryId"), body.keys)
++            assertEquals("film", body.getValue("categoryId").jsonPrimitive.content)
++            assertTrue(calls.all { it.auth!!.contains("profile-token") && !it.path.contains("/admin/") })
++            assertEquals("""{"vote":true}""", calls.last().body)
++        }
++    }
++
++    @Test fun mediaSupportConflictDoesNotRetryOrVoteAutomatically() {
++        withServer({ Reply(409, """{"error":"private text","code":"duplicate","existingId":"$film"}""") }) { api, owner, calls ->
++            val category = SupportCategory("film", "Films", listOf("movie"))
++            val error = runCatching { api.supportCreate(owner, category, SupportHit("Test", 2026, "123", "movie")) }.exceptionOrNull()
++            assertTrue(error is WatchApiException)
++            assertEquals("duplicate", (error as WatchApiException).code)
++            assertEquals(409, error.status)
++            assertFalse(error.message!!.contains("private text"))
++            assertEquals(1, calls.size)
++        }
++    }
++
++    @Test fun mediaSupportReportsAreScopedAndNeverAcceptAnInventedUserId() {
++        withServer({ call -> when (call.path) {
++            "/jellyfin/MediaSupport/issues/mine" -> Reply(text = """[{"id":"$film","title":"Audio","explanation":"No sound","status":"open"}]""")
++            "/jellyfin/MediaSupport/issues" -> Reply(text = """{"id":"$film"}""")
++            else -> Reply(404)
++        } }) { api, owner, calls ->
++            assertEquals("open", api.supportIssues(owner).single().status)
++            api.supportIssue(owner, " Audio ", " No sound ", series)
++            api.supportIssue(owner, "General", "Connection failed", null)
++            val linked = WatchContract.json.parseToJsonElement(calls[1].body).jsonObject
++            assertEquals(setOf("title","explanation","itemId"), linked.keys)
++            assertEquals(series.toString(), linked.getValue("itemId").jsonPrimitive.content)
++            assertEquals("Audio", linked.getValue("title").jsonPrimitive.content)
++            assertFalse(WatchContract.json.parseToJsonElement(calls[2].body).jsonObject.containsKey("itemId"))
++            assertTrue(calls.all { it.auth!!.contains("profile-token") })
++            val error = runCatching { api.supportIssue(owner, "", "Problem", film) }.exceptionOrNull()
++            assertTrue(error is WatchApiException)
++            assertEquals(3, calls.size)
++        }
++    }
++
++    @Test fun hoverPreviewOnlyAcceptsCanonicalServerSelectedTrailers() {
++        withServer({ Reply(text = """[
++            {"provider":"local","localId":"$film"},
++            {"provider":"youtube","url":"https://www.youtube.com/watch?v=abcDEF123_-"},
++            {"provider":"youtube","url":"https://www.youtube.com.evil.example/watch?v=abcDEF123_-"},
++            {"provider":"local","localId":"invalid"},
++            {"provider":"youtube","url":"https://www.youtube.com/watch?v=abcDEF123_-&token=secret"},
++            {"provider":"vimeo","url":"https://vimeo.com/123"}
++        ]""") }) { api, owner, calls ->
++            val rows = api.trailers(owner, series)
++            assertEquals(listOf("local","youtube","vimeo"), rows.map { it.provider })
++            assertEquals(film.toString(), rows.first().localId)
++            assertEquals("/jellyfin/HoverPreview/Trailers/$series", calls.single().path)
++            assertEquals("GET", calls.single().method)
++        }
++    }
++
++    @Test fun wrappedUsesOnlyPublishedPersonalSummaryAndRejectsOtherProfiles() {
++        withServer({ call -> when (call.path) {
++            "/jellyfin/JellyfinWrapped/status" -> Reply(text = """{"banner":true,"key":"2026"}""")
++            "/jellyfin/JellyfinWrapped/report/2026" -> Reply(text = """{"key":"2026","preview":false,"report":{"userId":"$user","seconds":3600,"movies":2,"episodes":3,"genres":[{"name":"Animation","seconds":1800}]},"community":{"podium":[{"name":"Other"}]}}""")
++            else -> Reply(404)
++        } }) { api, owner, calls ->
++            val status = api.wrappedStatus(owner)!!
++            val result = api.wrappedReport(owner, status)
++            assertEquals(3600.0, result.report.seconds, 0.0)
++            assertEquals(2, result.report.movies)
++            assertEquals("Animation", result.report.genres.single().name)
++            assertTrue(calls.all { it.query == null && it.auth!!.contains("profile-token") })
++            assertNull(DragonPluginContract.visibleWrapped(WrappedStatus(false, "2026")))
++            assertNull(DragonPluginContract.visibleWrapped(WrappedStatus(true, "../admin")))
++            assertTrue(runCatching { DragonPluginContract.wrapped(result, owner.copy(userId = other), "2026") }.isFailure)
++            assertTrue(runCatching { DragonPluginContract.wrapped(result.copy(preview = true), owner, "2026") }.isFailure)
++        }
++    }
++
++    @Test fun optionalPluginsMissingAndProfileChangeClearAllAvailability() {
++        withServer({ Reply(404) }) { api, owner, calls ->
++            assertEquals(404, (runCatching { api.supportInfo(owner) }.exceptionOrNull() as WatchApiException).status)
++            assertEquals(404, (runCatching { api.wrappedStatus(owner) }.exceptionOrNull() as WatchApiException).status)
++            assertEquals(404, (runCatching { api.trailers(owner, film) }.exceptionOrNull() as WatchApiException).status)
++            val value = WatchAvailability(owner = owner, complete = true,
++                support = SupportInfo(1, emptyList()), wrapped = WrappedStatus(true, "2026"))
++            assertSame(value, value.forSession(owner))
++            assertNull(value.forSession(owner.copy(userId = other)).support)
++            assertNull(value.forSession(owner.copy(token = "new-token")).wrapped)
++            assertNull(value.forSession(null).support)
++            assertEquals(3, calls.size)
++        }
++    }
++
++    @Test fun watchFinder112AllowsLargeEmptyThemeCatalogueAndUsesDisplayNames() {
++        val themeRows = (1..120).joinToString(",") { """{"id":$it,"name":"Theme $it","count":1}""" }
++        withServer({ call -> when (call.path) {
++            "/jellyfin/MovieNight/status" -> Reply(text = """{"solo":true,"group":true,"participants":[{"id":"$user","name":"Julien"},{"id":"$other","name":"Sonia"}],"userId":"$user","maxParticipants":4}""")
++            "/jellyfin/MovieNight/themes" -> Reply(text = """{"themes":[$themeRows],"index":{"status":"ready"}}""")
++            else -> Reply(404)
++        } }) { api, owner, _ ->
++            val config = api.finderStatus(owner)
++            assertEquals(listOf("Julien", "Sonia"), config.participants.map { it.name })
++            val themes = api.themes(owner, listOf(user.toString(), other.toString()), "")
++            assertEquals(80, themes.size)
++            assertEquals(1, themes.first().id)
++        }
++    }
++
 +}
 diff --git a/app/src/test/java/com/github/damontecres/wholphin/dragon/HomeScreenSectionsTest.kt b/app/src/test/java/com/github/damontecres/wholphin/dragon/HomeScreenSectionsTest.kt
 new file mode 100644
