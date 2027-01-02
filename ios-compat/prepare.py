@@ -34,3 +34,13 @@ anchor = '/* End XCLocalSwiftPackageReference section */'
 assert s.count(anchor) == 1
 s = s.replace(anchor, '\t\t' + name + ' = {\n\t\t\tisa = XCLocalSwiftPackageReference;\n\t\t\trelativePath = AetherEngine;\n\t\t};\n' + anchor)
 proj.write_text(s.replace(name, name.replace('XCRemote', 'XCLocal')))
+
+# Keep the KeyPath on the main actor, outside the generic map closure.
+s = src.read_text()
+expr = '            let sorted = steps.map { $0[keyPath: key] }.sorted()'
+assert s.count(expr) == 1
+src.write_text(s.replace(expr, """            var sorted: [Double] = []
+            for value in steps {
+                sorted.append(value[keyPath: key])
+            }
+            sorted.sort()"""))
