@@ -23,6 +23,7 @@ done
 adb shell input keyevent 82 || true
 adb shell id | grep 'uid=0'
 adb install qa19.apk
+adb shell pm grant "$id" android.permission.POST_NOTIFICATIONS
 adb shell dumpsys package "$id" > previous.txt
 grep 'versionCode=19 ' previous.txt
 sleep 5
@@ -37,6 +38,8 @@ if adb install -r foreign.apk > reject.txt 2>&1; then echo 'Signature différent
 cat reject.txt
 grep -q 'INSTALL_FAILED_UPDATE_INCOMPATIBLE' reject.txt
 adb install -r qa20.apk
+adb shell dumpsys package "$id" > after-install.txt
+grep "android.permission.POST_NOTIFICATIONS: granted=true" after-install.txt
 adb shell dumpsys package "$id" > current.txt
 grep 'versionCode=20 ' current.txt
 grep 'versionName=0.2.0' current.txt
