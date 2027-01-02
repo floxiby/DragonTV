@@ -9,12 +9,23 @@ capture() {
   tail -40 mobile.txt
 }
 trap capture EXIT
-adb root
-adb wait-for-device
+for attempt in {1..15}; do
+  timeout 12 adb wait-for-device || true
+  if adb shell getprop sys.boot_completed | grep -q 1; then
+    sleep 5
+    adb root || true
+    sleep 4
+    timeout 12 adb wait-for-device || true
+    if adb shell id | grep -q uid=0; then break; fi
+  fi
+  sleep 3
+done
+adb shell input keyevent 82 || true
 adb shell id | grep 'uid=0'
 adb install qa19.apk
 adb shell dumpsys package "$id" > previous.txt
 grep 'versionCode=19 ' previous.txt
+sleep 5
 adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$id"
 sleep 15
 adb shell pidof "$id"
@@ -32,6 +43,7 @@ grep 'versionName=0.2.0' current.txt
 diff <(grep 'firstInstallTime=' previous.txt) <(grep 'firstInstallTime=' current.txt)
 test "$(adb shell stat -c %u "/data/data/$id")" = "$uid"
 adb shell cat "$check" | grep 'profil-test:fr:8Mbit'
+sleep 5
 adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$id"
 sleep 15
 adb shell pidof "$id"
