@@ -34,7 +34,7 @@ def intercept(route):
     if req.method == 'OPTIONS':
         return route.fulfill(status=204, headers=headers)
     calls.append(path)
-    if 'system/info' in path:
+    if path == '/system/info/public':
         data = dict(ServerName='Cinéma démo', Version='10.11.8', ProductName='Jellyfin Server',
                     OperatingSystem='Linux', Id='a'*32, StartupWizardCompleted=True, LocalAddress=mock)
     elif 'users/public' in path:
@@ -61,10 +61,26 @@ with sync_playwright() as pw:
             page.locator('flutter-view').first.wait_for(state='attached',timeout=45000)
             page.wait_for_timeout(6000)
         finally:
-            page.screenshot(path=out / ('login.png' if use_mock else 'servers.png'))
+            page.screenshot(path=out / ('saved.png' if use_mock else 'servers.png'))
         print('Page', page.title(),page.url)
         assert page.title() == 'Dragon Stream'
+        if not use_mock:
+            page.touchscreen.tap(155,350)
+            page.wait_for_timeout(800)
+            page.keyboard.type(mock)
+            page.wait_for_timeout(500)
+            page.screenshot(path=out / 'address.png')
+            page.keyboard.press('Enter')
+            page.wait_for_timeout(2200)
+            page.screenshot(path=out / 'found.png')
+            assert '/system/info/public' in calls, calls
+            calls.clear()
         if use_mock:
+            # The configured server is saved first. The user chooses its tile.
+            page.touchscreen.tap(156,257)
+            page.wait_for_timeout(3000)
+            page.screenshot(path=out / 'login.png')
+            print('Login screen', page.url)
             page.set_viewport_size({'width':844,'height':390})
             page.wait_for_timeout(1500)
             page.screenshot(path=out / 'landscape.png')
