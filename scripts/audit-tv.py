@@ -26,6 +26,9 @@ for p in source.rglob("*.kt"):
                 continue
             if re.search(r"com\.github|https?://|/|\.wholphin|^wholphin[_.-]|^Wholphin[A-Z][a-z]+|^Wholphin$|attribution|based on|fork of|upstream", literal, re.I):
                 continue
+            # Legacy server-side display-preference key: changing it would hide saved settings.
+            if p.name == "DisplayPreferencesService.kt" and "DEFAULT_CLIENT" in line and literal == "Wholphin (Debug)":
+                continue
             if re.search(r"\bWholphin\b", literal, re.I):
                 visible_literals.append((str(p.relative_to(root)), n, literal[:160]))
 print(f"Audited {len(list(source.rglob('*.kt')))} Kotlin files and {len(list(res.glob('values*/strings.xml')))} locales.")

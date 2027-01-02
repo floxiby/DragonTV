@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index 8e8b259fa9d825454128dae3d811b95c43dd15e8..67bfbc197cbe591a56a2825691169309948b49f5 100644
+index 8e8b259fa9d825454128dae3d811b95c43dd15e8..2bed85eaa0045fd3970b21314339778622f6d1b7 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -72,11 +72,11 @@ configure<ApplicationExtension> {
@@ -47,7 +47,41 @@ index 8e8b259fa9d825454128dae3d811b95c43dd15e8..67bfbc197cbe591a56a2825691169309
              applicationIdSuffix = ".debug"
          }
      }
-@@ -221,7 +228,7 @@ androidComponents {
+@@ -211,6 +218,33 @@ configure<ApplicationExtension> {
+     }
+ }
+ 
++// Robolectric 4.17 downloads its Android SDK at test runtime by default, using
++// repo1.maven.org independently of Gradle. Resolve the pinned SDKs through the
++// same Maven Central resolver as the rest of the build instead. Separate
++// configurations prevent Gradle from upgrading the API 34 jar to API 37.
++val dragonRobolectricSdk34 = configurations.detachedConfiguration(
++    dependencies.create("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7@jar"),
++).apply { isTransitive = false }
++val dragonRobolectricSdk37 = configurations.detachedConfiguration(
++    dependencies.create("org.robolectric:android-all-instrumented:17-robolectric-15733970-i7@jar"),
++).apply { isTransitive = false }
++val dragonRobolectricSdkDir = layout.buildDirectory.dir("dragon-robolectric-sdks")
++val prepareDragonRobolectricSdks = tasks.register<Sync>("prepareDragonRobolectricSdks") {
++    from(dragonRobolectricSdk34, dragonRobolectricSdk37)
++    into(dragonRobolectricSdkDir)
++}
++tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
++    if (name == "testDefaultDebugUnitTest" && isCI.get()) {
++        dependsOn(prepareDragonRobolectricSdks)
++        systemProperty("robolectric.dependency.dir", dragonRobolectricSdkDir.get().asFile.absolutePath)
++        systemProperty("robolectric.offline", "true")
++        testLogging {
++            exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
++            events("failed", "skipped")
++        }
++    }
++}
++
+ androidComponents {
+     onVariants(selector().all()) { variant ->
+         variant.outputs
+@@ -221,7 +255,7 @@ androidComponents {
                          .getFilter(FilterConfiguration.FilterType.ABI)
                          .let { if (it != null) "-${it.identifier}" else "" }
                  val outputFileName =
