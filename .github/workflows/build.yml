@@ -89,6 +89,28 @@ jobs:
           assert rail.index("LazyColumn(") < rail.index("itemsIndexed(serviceState.items") < rail.index("itemsIndexed(serviceState.moreItems") < rail.index('item(key = "dragon-settings")') < rail.index("stringResource(R.string.settings)")
           print("Settings is the last scrolling entry, after expanded libraries")
           PYTEST
+      - name: Prepare pinned Robolectric SDKs with network backoff
+        working-directory: wholphin
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          for delay in 0 60 120 240; do
+            if (( delay > 0 )); then
+              echo "Transient Maven error; waiting ${delay}s before retrying SDK preparation."
+              sleep "$delay"
+            fi
+            if ./gradlew :app:prepareDragonRobolectricSdks --no-daemon 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if ! grep -Eiq 'status code (429|500|502|503|504)|Too Many Requests|Read timed out|Connect timed out|Connection reset|Temporary failure' "$log"; then
+              echo "::error::SDK preparation failed for a non-transient reason."
+              exit 1
+            fi
+          done
+          echo "::error::Maven SDK download still unavailable after four attempts. No tests or signing checks are bypassed."
+          exit 1
       - name: Check signing configuration
         if: github.ref == 'refs/heads/main'
         id: signing
